@@ -3,7 +3,7 @@ plugins {
 }
 
 group = "io.github.lida6666"
-version = "1.3.0"
+version = "1.4.0"
 
 val paperApiVersion = providers.gradleProperty("paperApiVersion")
     .orElse("26.1.2.build.74-stable")

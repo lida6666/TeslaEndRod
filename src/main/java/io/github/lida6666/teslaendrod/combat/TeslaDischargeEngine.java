@@ -33,7 +33,6 @@ import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3f;
 
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -44,7 +43,7 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * 负责发射尖端计算、准星锥形自动索敌（带黏性锁定与视线遮挡校验）、连锁传导及全部 5 种放电模式。
+ * 负责发射尖端计算、准星锥形自动索敌（带黏性锁定与视线遮挡校验）、连锁传导及全部 4 种放电（持续电弧、瞬发鞭击、连锁风暴、超导过载）。
  */
 public final class TeslaDischargeEngine {
 
@@ -333,7 +332,7 @@ public final class TeslaDischargeEngine {
 
         if (targets.size() < 4) {
             int extras = Math.min(4, 6 - targets.size());
-            ArcParams spokeParams = ArcParams.nova()
+            ArcParams spokeParams = ArcParams.chain()
                     .withBranchDensity(config.branchDensity())
                     .withSubdivisionCap(Math.min(subCap, 3));
             for (int i = 0; i < extras; i++) {
@@ -342,90 +341,6 @@ public final class TeslaDischargeEngine {
                 renderer.spawnVolumetricArc(world, spoke, theme, 0.06f, 4, false, false, basePhase + i * 0.11, 0.12f, 0.05f, player, false, false);
             }
         }
-    }
-
-    public void fireTeslaNova(Player player, EquipmentSlot hand, TeslaRodAttributes attrs) {
-        final UUID casterId = player.getUniqueId();
-        final ArcTheme theme = attrs.theme();
-        final int level = attrs.level();
-        final double radius = 14.0 + level * 2.0;
-        final double dmg = config.novaDamage() * attrs.damageMultiplier(config);
-        final int subCap = config.subdivisionCap();
-
-        soundEngine.playNovaCharge(player.getLocation());
-
-        for (int t = 0; t < 8; t++) {
-            final int step = t;
-            Bukkit.getScheduler().runTaskLater(plugin, () -> {
-                Player p = Bukkit.getPlayer(casterId);
-                if (p == null || !p.isOnline()) {
-                    return;
-                }
-                Vector3f center = computeHandTip(p, hand);
-                renderer.renderNovaCharge(p.getWorld(), center, theme, step / 7.0, step);
-            }, t);
-        }
-
-        Bukkit.getScheduler().runTaskLater(plugin, () -> {
-            Player p = Bukkit.getPlayer(casterId);
-            if (p == null || !p.isOnline()) {
-                return;
-            }
-            World world = p.getWorld();
-            Vector3f center = toVec3f(p.getLocation().add(0, 1.3, 0));
-            Location centerLoc = toLoc(world, center);
-            double phase = random.nextDouble();
-            List<Player> receivers = renderer.collectReceivers(world, center.x, center.y, center.z);
-
-            soundEngine.playNovaDetonate(centerLoc);
-            // 不再在玩家本人中心刷 Particle.FLASH，保留 SONIC_BOOM 与扩散等离子环防止闪屏
-            renderer.renderImpactBurst(world, receivers, center, theme, 3.2f, 24, phase, false);
-            renderer.renderImpactBurst(world, receivers, center, theme, 6.2f, 28, phase + 0.3, false);
-            renderer.spawnParticle(world, receivers, Particle.SONIC_BOOM, center.x, center.y, center.z, 1, 0, 0, 0, 0, null, true, false);
-
-            Collection<Entity> nearby = world.getNearbyEntities(centerLoc, radius, radius * 0.85, radius);
-            int hitCount = 0;
-            ArcParams hitParams = ArcParams.nova()
-                    .withBranchDensity(config.branchDensity() * 1.1)
-                    .withSubdivisionCap(subCap);
-            for (Entity entity : nearby) {
-                if (entity instanceof LivingEntity living && isValidTarget(living, p)) {
-                    hitCount++;
-                    Vector3f targetPos = centerOf(living);
-                    ArcTree bolt = ArcGeometry.generateFractalArc(center, targetPos, hitParams, random);
-                    renderer.spawnVolumetricArc(world, bolt, theme, 0.095f, 6, true, true, phase + hitCount * 0.07, 0.14f, 0.06f, p, false, false);
-                    applyArcDamage(living, p, centerLoc, dmg, -1);
-                    shockManager.applyShock(living, 48, theme);
-                }
-            }
-
-            int ambientBolts = config.novaAmbientBolts() + Math.min(6, level);
-            ArcParams novaParams = ArcParams.nova()
-                    .withBranchDensity(config.branchDensity())
-                    .withSubdivisionCap(Math.min(subCap, 4));
-            for (int i = 0; i < ambientBolts; i++) {
-                Vector3f dir = renderer.randomUnitVector();
-                float dist = (float) (radius * (0.55 + random.nextDouble() * 0.45));
-                Vector3f end = new Vector3f(center).fma(dist, dir);
-                Location endLoc = toLoc(world, end);
-                RayTraceResult blockHit = world.rayTraceBlocks(centerLoc, new Vector(dir.x, dir.y, dir.z), dist, FluidCollisionMode.NEVER, true);
-                if (blockHit != null) {
-                    end = toVec3f(blockHit.getHitPosition().toLocation(world));
-                    endLoc = toLoc(world, end);
-                }
-                if (i % 2 == 0 && config.conductiveBlockSnapRadius() > 0.0) {
-                    Location metal = ConductiveBlockFinder.findNearestConductiveBlock(endLoc, 3.0, null);
-                    if (metal != null) {
-                        end = toVec3f(metal);
-                    }
-                }
-                ArcTree bolt = ArcGeometry.generateFractalArc(center, end, novaParams, random);
-                renderer.spawnVolumetricArc(world, bolt, theme, 0.08f, 5, config.displayOnForks(), i % 2 == 0, phase + (double) i / ambientBolts, 0.14f, 0.06f, p, false, false);
-                if (i % 3 == 0) {
-                    shockManager.addScorchPoint(toLoc(world, end), 24, theme);
-                }
-            }
-        }, 8L);
     }
 
     public void fireOverchargeBeam(Player player, EquipmentSlot hand, TeslaRodAttributes attrs) {

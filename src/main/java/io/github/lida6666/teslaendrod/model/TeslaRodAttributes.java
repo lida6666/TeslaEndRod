@@ -1,6 +1,7 @@
 package io.github.lida6666.teslaendrod.model;
 
 import io.github.lida6666.teslaendrod.config.PluginConfig;
+import io.github.lida6666.teslaendrod.pylon.PylonTargetingMath;
 
 /**
  * 封装一支特斯拉电弧末地烛的核心属性。
@@ -23,7 +24,7 @@ public record TeslaRodAttributes(int level, ArcMode mode, ArcTheme theme) {
     }
 
     public double effectiveRange(PluginConfig config) {
-        return config.baseRange() + (level - 1) * config.rangePerLevel();
+        return PylonTargetingMath.effectiveRange(config.baseRange(), config.rangePerLevel(), level);
     }
 
     public int effectiveMaxChains(PluginConfig config) {

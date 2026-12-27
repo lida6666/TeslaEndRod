@@ -61,10 +61,6 @@ public final class ArcGeometry {
             return new ArcParams(4, 0.80f, 0.55f, 3, 0.45f, 0.35f, 0.075f);
         }
 
-        public static ArcParams nova() {
-            return new ArcParams(4, 0.90f, 0.30f, 3, 0.48f, 0.35f, 0.082f);
-        }
-
         public static ArcParams bridge() {
             return new ArcParams(5, 0.58f, 1.35f, 2, 0.28f, 0.25f, 0.072f);
         }

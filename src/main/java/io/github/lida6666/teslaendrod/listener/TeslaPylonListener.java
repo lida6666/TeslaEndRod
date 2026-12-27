@@ -4,12 +4,12 @@ import io.github.lida6666.teslaendrod.config.PluginConfig;
 import io.github.lida6666.teslaendrod.item.TeslaRodFactory;
 import io.github.lida6666.teslaendrod.model.ArcMode;
 import io.github.lida6666.teslaendrod.model.TeslaRodAttributes;
-import io.github.lida6666.teslaendrod.pylon.PylonTargetingMath;
 import io.github.lida6666.teslaendrod.pylon.TeslaPylon;
 import io.github.lida6666.teslaendrod.pylon.TeslaPylonManager;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -29,7 +29,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 监听特斯拉防御避雷针 / 末地烛电塔的放置、破坏、爆炸、活塞保护与区块加载/卸载事件。
+ * 监听特斯拉末地烛电塔的放置、破坏、爆炸、活塞保护与区块加载/卸载事件。
  */
 public final class TeslaPylonListener implements Listener {
 
@@ -63,12 +63,10 @@ public final class TeslaPylonListener implements Listener {
         }
         TeslaRodAttributes attrs = factory.readAttributes(handItem);
         pylonManager.registerPylon(event.getBlockPlaced(), attrs.level(), attrs.theme(), event.getPlayer().getUniqueId());
-        String pylonLabel = TeslaRodFactory.isLightningRod(event.getBlockPlaced().getType()) ? "特斯拉防御避雷针" : "特斯拉防御电塔";
-        double range = PylonTargetingMath.effectiveRange(config.pylonAttackRange(), config.pylonRangePerLevel(), attrs.level());
-        String rangeStr = String.format(Locale.US, "%.0f", range);
+        String rangeStr = String.format(Locale.US, "%.0f", attrs.effectiveRange(config));
         String secStr = String.format(Locale.US, "%.1f", config.pylonAttackIntervalTicks() / 20.0);
         event.getPlayer().sendActionBar(MM.deserialize(
-                "<aqua>⚡ 已部署" + pylonLabel + " </aqua><white>[Lv." + attrs.level()
+                "<aqua>⚡ 已部署特斯拉电塔 </aqua><white>[Lv." + attrs.level()
                         + "]</white> <dark_gray>|</dark_gray> <gray>" + rangeStr + "格内每" + secStr + "秒自动攻击敌人</gray>"
         ));
     }
@@ -84,8 +82,7 @@ public final class TeslaPylonListener implements Listener {
         if (event.getPlayer().getGameMode() != GameMode.CREATIVE) {
             dropRestoredRod(block, removed);
         }
-        String pylonLabel = TeslaRodFactory.isLightningRod(removed.material()) ? "特斯拉避雷针电塔" : "特斯拉线圈电塔";
-        event.getPlayer().sendActionBar(MM.deserialize("<gray>⚡ " + pylonLabel + "已回收</gray>"));
+        event.getPlayer().sendActionBar(MM.deserialize("<gray>⚡ 特斯拉电塔已回收</gray>"));
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -125,14 +122,14 @@ public final class TeslaPylonListener implements Listener {
             TeslaPylon removed = pylonManager.removePylon(block);
             if (removed != null) {
                 it.remove();
-                block.setType(org.bukkit.Material.AIR);
+                block.setType(Material.AIR);
                 dropRestoredRod(block, removed);
             }
         }
     }
 
     private void dropRestoredRod(Block block, TeslaPylon pylon) {
-        ItemStack restored = factory.createRod(pylon.material(), pylon.level(), ArcMode.CONTINUOUS, pylon.theme());
+        ItemStack restored = factory.createRod(pylon.level(), ArcMode.CONTINUOUS, pylon.theme());
         Location dropLoc = block.getLocation().add(0.5, 0.5, 0.5);
         block.getWorld().dropItemNaturally(dropLoc, restored);
     }

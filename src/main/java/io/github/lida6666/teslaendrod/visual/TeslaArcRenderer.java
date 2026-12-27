@@ -32,7 +32,7 @@ import java.util.UUID;
  * <ul>
  *     <li>彻底移除施法者手部近距 {@code Particle.FLASH}，落点爆闪严格按玩家眼睛距离过滤</li>
  *     <li>第一人称保护区：施法者眼前 {@code firstPersonClearRadius} 内仅渲染极细淡光芯，旁观者仍可见完整特效</li>
- *     <li>电塔保留粒子余量，防止手持持续电弧耗尽预算导致地面避雷针电弧消失</li>
+ *     <li>电塔保留粒子余量，防止手持持续电弧耗尽预算导致地面末地烛电塔电弧消失</li>
  * </ul>
  */
 public final class TeslaArcRenderer {
@@ -709,33 +709,6 @@ public final class TeslaArcRenderer {
         }
     }
 
-    public void renderNovaCharge(World world, Vector3f center, ArcTheme theme, double progress, long tick) {
-        List<Player> receivers = collectReceivers(world, center.x, center.y, center.z);
-        if (receivers.isEmpty()) {
-            return;
-        }
-        double clamped = Math.clamp(progress, 0.0, 1.0);
-        float radius = (float) (2.6 * (1.0 - clamped * 0.72));
-        double phase = (tick % 30) / 30.0;
-
-        for (int i = 0; i < 6; i++) {
-            Vector3f dir = randomUnitVector().mul(Math.max(2.2f, radius + 1.4f));
-            spawnParticle(world, receivers, Particle.ENCHANT, center.x, center.y, center.z, 0, dir.x, dir.y, dir.z, 0.85, null, false, false);
-            spawnParticle(world, receivers, Particle.PORTAL, center.x, center.y, center.z, 0, dir.x * 0.8, dir.y * 0.8, dir.z * 0.8, 0.85, null, false, false);
-        }
-        spawnParticle(world, receivers, Particle.ELECTRIC_SPARK, center.x, center.y, center.z, 4, 0.25, 0.25, 0.25, 0.15, null, true, false);
-
-        if (config.enableBlockDisplayBeams() && guard.allowDisplaySpawn()) {
-            BlockData ringData = displayManager.getBlockData(theme.sampleSheathBlock(phase));
-            Color glow = theme.sampleGlowColor(phase);
-            int segs = config.displayStride() >= 2 ? 6 : 10;
-            spawnTiltRing(world, center, radius, segs, 0.55f, tick * 0.45, ringData, glow);
-            spawnTiltRing(world, center, radius * 0.78f, segs, -0.68f, -tick * 0.55, ringData, glow);
-        } else {
-            renderImpactBurst(world, receivers, center, theme, radius, 12, phase, false);
-        }
-    }
-
     public void renderShockCrawl(LivingEntity entity, ArcTheme theme, double phase) {
         if (!guard.allowDecorativeEffects()) {
             return;
@@ -766,47 +739,6 @@ public final class TeslaArcRenderer {
         ArcTree crawl = ArcGeometry.generateFractalArc(a, b, new ArcParams(2, 0.9f, 0.08f, 0, 0f, 0f, 0.03f), random);
         renderParticleLayers(world, receivers, null, crawl, theme, 0.65f, phase, false, false);
         spawnParticle(world, receivers, Particle.ELECTRIC_SPARK, b.x, b.y, b.z, 1, 0.12, 0.12, 0.12, 0.1, null, false, false);
-    }
-
-    private void spawnTiltRing(
-            World world,
-            Vector3f center,
-            float radius,
-            int segments,
-            float tiltX,
-            double yaw,
-            BlockData data,
-            Color glow
-    ) {
-        float cosTilt = (float) Math.cos(tiltX);
-        float sinTilt = (float) Math.sin(tiltX);
-        float cosYaw = (float) Math.cos(yaw);
-        float sinYaw = (float) Math.sin(yaw);
-
-        Vector3f prev = null;
-        Vector3f first = null;
-        for (int i = 0; i <= segments; i++) {
-            Vector3f pt;
-            if (i == segments) {
-                pt = first;
-            } else {
-                double a = (Math.PI * 2.0 * i) / segments;
-                float lx = (float) Math.cos(a) * radius;
-                float lz = (float) Math.sin(a) * radius;
-                float ty = -lz * sinTilt;
-                float tz = lz * cosTilt;
-                float rx = lx * cosYaw + tz * sinYaw;
-                float rz = -lx * sinYaw + tz * cosYaw;
-                pt = new Vector3f(center.x + rx, center.y + ty, center.z + rz);
-                if (i == 0) {
-                    first = pt;
-                }
-            }
-            if (prev != null && pt != null) {
-                displayManager.spawnBeamSegment(world, prev, pt, 0.06f, data, true, glow, 2, false);
-            }
-            prev = pt;
-        }
     }
 
     public Vector3f randomUnitVector() {

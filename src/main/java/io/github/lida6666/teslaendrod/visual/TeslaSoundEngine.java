@@ -41,17 +41,6 @@ public final class TeslaSoundEngine {
         play(loc, Sound.ENTITY_ENDERMAN_TELEPORT, 0.22f, 2.0f);
     }
 
-    public void playNovaCharge(Location loc) {
-        play(loc, Sound.ENTITY_WARDEN_SONIC_CHARGE, 0.85f, 1.70f);
-        play(loc, Sound.BLOCK_BEACON_ACTIVATE, 0.60f, 1.85f);
-    }
-
-    public void playNovaDetonate(Location loc) {
-        play(loc, Sound.ENTITY_LIGHTNING_BOLT_THUNDER, 0.75f, 1.55f);
-        play(loc, Sound.ENTITY_WARDEN_SONIC_BOOM, 0.65f, 1.45f);
-        play(loc, Sound.ENTITY_LIGHTNING_BOLT_IMPACT, 0.65f, 1.75f);
-    }
-
     public void playOverchargeBeam(Location origin, Location target) {
         play(origin, Sound.ENTITY_WARDEN_SONIC_BOOM, 0.85f, 1.30f);
         play(origin, Sound.ENTITY_LIGHTNING_BOLT_IMPACT, 0.75f, 1.60f);

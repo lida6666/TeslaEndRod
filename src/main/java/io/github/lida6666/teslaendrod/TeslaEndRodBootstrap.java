@@ -17,7 +17,7 @@ import org.bukkit.inventory.ItemType;
 /**
  * Paper 插件引导器：在注册表冻结前注册原版级自定义附魔 {@code teslaendrod:tesla_arc}。
  * 使用 {@link RegistryEvents#ENCHANTMENT} 保证兼容 Paper 26.1.2 / 26.2 / 26.3 / 26.4+。
- * 支持 Paper 26.x 全部 8 种避雷针变体以及末地烛双载体。
+ * 仅支持末地烛（{@code END_ROD}）载体。
  */
 public final class TeslaEndRodBootstrap implements PluginBootstrap {
 
@@ -25,14 +25,6 @@ public final class TeslaEndRodBootstrap implements PluginBootstrap {
     public void bootstrap(final BootstrapContext context) {
         final RegistryKeySet<ItemType> supportedCarriers = RegistrySet.keySet(
                 RegistryKey.ITEM,
-                ItemTypeKeys.LIGHTNING_ROD,
-                ItemTypeKeys.EXPOSED_LIGHTNING_ROD,
-                ItemTypeKeys.WEATHERED_LIGHTNING_ROD,
-                ItemTypeKeys.OXIDIZED_LIGHTNING_ROD,
-                ItemTypeKeys.WAXED_LIGHTNING_ROD,
-                ItemTypeKeys.WAXED_EXPOSED_LIGHTNING_ROD,
-                ItemTypeKeys.WAXED_WEATHERED_LIGHTNING_ROD,
-                ItemTypeKeys.WAXED_OXIDIZED_LIGHTNING_ROD,
                 ItemTypeKeys.END_ROD
         );
 

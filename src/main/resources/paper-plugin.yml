@@ -3,16 +3,16 @@ version: '${version}'
 main: io.github.lida6666.teslaendrod.TeslaEndRodPlugin
 bootstrapper: io.github.lida6666.teslaendrod.TeslaEndRodBootstrap
 api-version: '26.1'
-description: Paper 26.x plugin adding an enchanted Tesla Arc Lightning Rod (all 8 variants, default) and End Rod with 3D volumetric BlockDisplay plasma beams, multi-layer fractal lightning, chain conduction, and redstone-pulsing Tesla Coil towers.
+description: Paper 26.x plugin adding an enchanted Tesla Arc End Rod with 3D volumetric BlockDisplay plasma beams, multi-layer fractal lightning, chain conduction, and auto-attacking Tesla Coil towers.
 authors:
   - lida6666
 
 permissions:
   teslaendrod.use:
-    description: 允许使用特斯拉电弧避雷针/末地烛、切换模式与配色
+    description: 允许使用特斯拉电弧末地烛、切换模式与配色
     default: true
   teslaendrod.place:
-    description: 允许潜行放置特斯拉避雷针/线圈电塔
+    description: 允许潜行放置特斯拉末地烛电塔
     default: true
   teslaendrod.admin:
     description: 允许使用 /tesla give、enchant、clear、reload 等管理指令

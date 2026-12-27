@@ -1,9 +1,8 @@
 package io.github.lida6666.teslaendrod.pylon;
 
-import io.github.lida6666.teslaendrod.item.TeslaRodFactory;
+import io.github.lida6666.teslaendrod.config.PluginConfig;
 import io.github.lida6666.teslaendrod.model.ArcTheme;
 import org.bukkit.Location;
-import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
@@ -13,7 +12,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.UUID;
 
 /**
- * 代表一座放置在世界中的特斯拉电弧避雷针 / 末地烛电塔。
+ * 代表一座放置在世界中的特斯拉末地烛防御电塔。
  */
 public record TeslaPylon(
         UUID worldId,
@@ -22,15 +21,8 @@ public record TeslaPylon(
         int z,
         int level,
         ArcTheme theme,
-        @Nullable UUID ownerId,
-        Material material
+        @Nullable UUID ownerId
 ) {
-    public TeslaPylon {
-        if (!TeslaRodFactory.isSupportedCarrier(material)) {
-            material = Material.LIGHTNING_ROD;
-        }
-    }
-
     public record BlockKey(UUID worldId, int x, int y, int z) {
         public static BlockKey of(Block block) {
             return new BlockKey(block.getWorld().getUID(), block.getX(), block.getY(), block.getZ());
@@ -56,7 +48,14 @@ public record TeslaPylon(
     }
 
     /**
-     * 读取已放置避雷针或末地烛的实际朝向（地面、墙面、天花板），返回准确的物理发光尖端坐标。
+     * 放置电塔攻击射程直接复用手持射程（{@code arc.base-range + arc.range-per-level * (level - 1)}）。
+     */
+    public double effectiveRange(PluginConfig config) {
+        return PylonTargetingMath.effectiveRange(config.baseRange(), config.rangePerLevel(), level);
+    }
+
+    /**
+     * 读取已放置末地烛的实际朝向（地面、墙面、天花板），返回准确的物理发光尖端坐标。
      */
     public Location tipLocation(World world) {
         Block block = world.getBlockAt(x, y, z);
@@ -74,9 +73,12 @@ public record TeslaPylon(
 
     public String serializeLine() {
         return x + "," + y + "," + z + "," + level + "," + theme.id() + ","
-                + (ownerId != null ? ownerId : "none") + "," + material.name();
+                + (ownerId != null ? ownerId : "none");
     }
 
+    /**
+     * 兼容解析旧版 5/6/7 段区块 PDC 数据（多余的第 7 列材质字段自动忽略，由加载逻辑校验是否为 {@code END_ROD}）。
+     */
     public static @Nullable TeslaPylon deserializeLine(UUID worldId, String line) {
         if (line == null || line.isBlank()) {
             return null;
@@ -98,14 +100,7 @@ public record TeslaPylon(
             if (parts.length >= 6 && !"none".equalsIgnoreCase(parts[5].trim())) {
                 owner = UUID.fromString(parts[5].trim());
             }
-            Material mat = Material.LIGHTNING_ROD;
-            if (parts.length >= 7) {
-                Material parsed = TeslaRodFactory.parseCarrier(parts[6].trim());
-                if (parsed != null) {
-                    mat = parsed;
-                }
-            }
-            return new TeslaPylon(worldId, x, y, z, level, theme, owner, mat);
+            return new TeslaPylon(worldId, x, y, z, level, theme, owner);
         } catch (IllegalArgumentException ex) {
             return null;
         }

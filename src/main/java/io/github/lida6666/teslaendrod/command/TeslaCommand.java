@@ -41,17 +41,6 @@ import java.util.concurrent.CompletableFuture;
 public final class TeslaCommand {
 
     private static final MiniMessage MM = MiniMessage.miniMessage();
-    private static final List<String> CARRIER_SUGGESTIONS = List.of(
-            "lightning_rod",
-            "exposed_lightning_rod",
-            "weathered_lightning_rod",
-            "oxidized_lightning_rod",
-            "waxed_lightning_rod",
-            "waxed_exposed_lightning_rod",
-            "waxed_weathered_lightning_rod",
-            "waxed_oxidized_lightning_rod",
-            "end_rod"
-    );
 
     private final PluginConfig config;
     private final PerformanceGuard guard;
@@ -99,7 +88,7 @@ public final class TeslaCommand {
                 .then(buildClearCommand())
                 .then(buildReloadCommand());
 
-        commands.register(root.build(), "获取与管理特斯拉电弧避雷针/末地烛", List.of("teslarod", "ter"));
+        commands.register(root.build(), "获取与管理特斯拉电弧末地烛", List.of("teslarod", "ter"));
     }
 
     private LiteralArgumentBuilder<CommandSourceStack> buildGiveCommand() {
@@ -107,16 +96,16 @@ public final class TeslaCommand {
                 .requires(src -> src.getSender().hasPermission("teslaendrod.admin"))
                 .executes(ctx -> {
                     if (!(ctx.getSource().getSender() instanceof Player player)) {
-                        ctx.getSource().getSender().sendMessage(MM.deserialize("<red>控制台请指定玩家：/tesla give <玩家> [等级] [主题] [模式] [载体]</red>"));
+                        ctx.getSource().getSender().sendMessage(MM.deserialize("<red>控制台请指定玩家：/tesla give <玩家> [等级] [主题] [模式]</red>"));
                         return 0;
                     }
-                    return giveRod(ctx.getSource().getSender(), List.of(player), 3, ArcTheme.CLASSIC_CYAN, ArcMode.CONTINUOUS, Material.LIGHTNING_ROD);
+                    return giveRod(ctx.getSource().getSender(), List.of(player), 3, ArcTheme.CLASSIC_CYAN, ArcMode.CONTINUOUS);
                 })
                 .then(Commands.argument("player", ArgumentTypes.players())
                         .executes(ctx -> giveRod(
                                 ctx.getSource().getSender(),
                                 resolvePlayers(ctx),
-                                3, ArcTheme.CLASSIC_CYAN, ArcMode.CONTINUOUS, Material.LIGHTNING_ROD
+                                3, ArcTheme.CLASSIC_CYAN, ArcMode.CONTINUOUS
                         ))
                         .then(Commands.argument("level", IntegerArgumentType.integer(1, 10))
                                 .executes(ctx -> giveRod(
@@ -124,8 +113,7 @@ public final class TeslaCommand {
                                         resolvePlayers(ctx),
                                         IntegerArgumentType.getInteger(ctx, "level"),
                                         ArcTheme.CLASSIC_CYAN,
-                                        ArcMode.CONTINUOUS,
-                                        Material.LIGHTNING_ROD
+                                        ArcMode.CONTINUOUS
                                 ))
                                 .then(Commands.argument("theme", StringArgumentType.word())
                                         .suggests((ctx, builder) -> suggestThemes(builder))
@@ -140,8 +128,7 @@ public final class TeslaCommand {
                                                     resolvePlayers(ctx),
                                                     IntegerArgumentType.getInteger(ctx, "level"),
                                                     theme,
-                                                    ArcMode.CONTINUOUS,
-                                                    Material.LIGHTNING_ROD
+                                                    ArcMode.CONTINUOUS
                                             );
                                         })
                                         .then(Commands.argument("mode", StringArgumentType.word())
@@ -162,38 +149,9 @@ public final class TeslaCommand {
                                                             resolvePlayers(ctx),
                                                             IntegerArgumentType.getInteger(ctx, "level"),
                                                             theme,
-                                                            mode,
-                                                            Material.LIGHTNING_ROD
+                                                            mode
                                                     );
                                                 })
-                                                .then(Commands.argument("carrier", StringArgumentType.word())
-                                                        .suggests((ctx, builder) -> suggestCarriers(builder))
-                                                        .executes(ctx -> {
-                                                            ArcTheme theme = ArcTheme.fromId(StringArgumentType.getString(ctx, "theme"));
-                                                            ArcMode mode = ArcMode.fromId(StringArgumentType.getString(ctx, "mode"));
-                                                            Material carrier = TeslaRodFactory.parseCarrier(StringArgumentType.getString(ctx, "carrier"));
-                                                            if (theme == null) {
-                                                                ctx.getSource().getSender().sendMessage(MM.deserialize("<red>未知视觉主题，请使用 Tab 补全查看可用选项。</red>"));
-                                                                return 0;
-                                                            }
-                                                            if (mode == null) {
-                                                                ctx.getSource().getSender().sendMessage(MM.deserialize("<red>未知放电模式，请使用 Tab 补全查看可用选项。</red>"));
-                                                                return 0;
-                                                            }
-                                                            if (carrier == null) {
-                                                                ctx.getSource().getSender().sendMessage(MM.deserialize("<red>未知载体类型，可选避雷针各氧化/涂蜡变体或 end_rod。</red>"));
-                                                                return 0;
-                                                            }
-                                                            return giveRod(
-                                                                    ctx.getSource().getSender(),
-                                                                    resolvePlayers(ctx),
-                                                                    IntegerArgumentType.getInteger(ctx, "level"),
-                                                                    theme,
-                                                                    mode,
-                                                                    carrier
-                                                            );
-                                                        })
-                                                )
                                         )
                                 )
                         )
@@ -225,7 +183,7 @@ public final class TeslaCommand {
                             }
                             ItemStack held = player.getInventory().getItemInMainHand();
                             if (!factory.isTeslaRod(held)) {
-                                sender.sendMessage(MM.deserialize("<red>请先在主手握持特斯拉电弧避雷针或末地烛！</red>"));
+                                sender.sendMessage(MM.deserialize("<red>请先在主手握持特斯拉电弧末地烛！</red>"));
                                 return 0;
                             }
                             TeslaRodAttributes attrs = factory.readAttributes(held);
@@ -253,7 +211,7 @@ public final class TeslaCommand {
                             }
                             ItemStack held = player.getInventory().getItemInMainHand();
                             if (!factory.isTeslaRod(held)) {
-                                sender.sendMessage(MM.deserialize("<red>请先在主手握持特斯拉电弧避雷针或末地烛！</red>"));
+                                sender.sendMessage(MM.deserialize("<red>请先在主手握持特斯拉电弧末地烛！</red>"));
                                 return 0;
                             }
                             TeslaRodAttributes attrs = factory.readAttributes(held);
@@ -345,14 +303,13 @@ public final class TeslaCommand {
                             + "</white> <dark_gray>|</dark_gray> 余晖: <white>" + renderer.activeArcCount() + "/" + config.maxActiveArcs()
                             + "</white> <dark_gray>|</dark_gray> 电塔: <white>" + pylonManager.pylonCount()
                             + " (每" + String.format(Locale.US, "%.1fs", config.pylonAttackIntervalTicks() / 20.0)
-                            + "攻击 / " + String.format(Locale.US, "%.0f格", config.pylonAttackRange()) + ")</white>"));
+                            + "攻击 / 复用手持射程 " + String.format(Locale.US, "%.0f+%.0f", config.baseRange(), config.rangePerLevel()) + "/级)</white>"));
                     if (sender instanceof Player player) {
                         ItemStack held = player.getInventory().getItemInMainHand();
                         if (factory.isTeslaRod(held)) {
                             TeslaRodAttributes attrs = factory.readAttributes(held);
-                            String carrierLabel = TeslaRodFactory.isLightningRod(held.getType()) ? "避雷针" : "末地烛";
                             sender.sendMessage(MM.deserialize(
-                                    "<gray>当前手持: <white>" + carrierLabel + "</white> <aqua>Lv." + attrs.level() + "</aqua> (" + attrs.voltageKv() + " kV) "
+                                    "<gray>当前手持: <white>末地烛</white> <aqua>Lv." + attrs.level() + "</aqua> (" + attrs.voltageKv() + " kV) "
                                             + attrs.mode().miniMessageTag() + " <dark_gray>|</dark_gray> "
                                             + "<gradient:" + attrs.theme().gradientStartHex() + ":" + attrs.theme().gradientEndHex() + ">"
                                             + attrs.theme().displayName() + "</gradient>"
@@ -383,14 +340,13 @@ public final class TeslaCommand {
                 });
     }
 
-    private int giveRod(CommandSender sender, List<Player> targets, int level, ArcTheme theme, ArcMode mode, Material carrier) {
+    private int giveRod(CommandSender sender, List<Player> targets, int level, ArcTheme theme, ArcMode mode) {
         if (targets.isEmpty()) {
             sender.sendMessage(MM.deserialize("<red>未找到目标玩家。</red>"));
             return 0;
         }
-        String nameLabel = TeslaRodFactory.isLightningRod(carrier) ? "特斯拉电弧避雷针" : "特斯拉电弧末地烛";
         for (Player target : targets) {
-            ItemStack rod = factory.createRod(carrier, level, mode, theme);
+            ItemStack rod = factory.createRod(level, mode, theme);
             Map<Integer, ItemStack> overflow = target.getInventory().addItem(rod);
             for (ItemStack leftover : overflow.values()) {
                 target.getWorld().dropItemNaturally(target.getLocation(), leftover);
@@ -398,13 +354,13 @@ public final class TeslaCommand {
             soundEngine.playSwitchChime(target, 1.85f);
             target.sendMessage(MM.deserialize(
                     "<aqua>⚡ 你获得了 </aqua><gradient:" + theme.gradientStartHex() + ":" + theme.gradientEndHex()
-                            + "><bold>" + nameLabel + "</bold></gradient> <white>[Lv." + level + "]</white> "
+                            + "><bold>特斯拉电弧末地烛</bold></gradient> <white>[Lv." + level + "]</white> "
                             + mode.miniMessageTag()
             ));
         }
         sender.sendMessage(MM.deserialize(
-                "<green>已发放 " + targets.size() + " 支" + nameLabel + " (" + carrier.name().toLowerCase()
-                        + ", Lv." + level + ", " + theme.displayName() + ", " + mode.displayName() + ")。</green>"
+                "<green>已发放 " + targets.size() + " 支特斯拉电弧末地烛 (Lv." + level
+                        + ", " + theme.displayName() + ", " + mode.displayName() + ")。</green>"
         ));
         return targets.size();
     }
@@ -415,8 +371,8 @@ public final class TeslaCommand {
             return 0;
         }
         ItemStack held = player.getInventory().getItemInMainHand();
-        if (!TeslaRodFactory.isSupportedCarrier(held.getType())) {
-            sender.sendMessage(MM.deserialize("<red>请先在主手握持避雷针（任意氧化/涂蜡变体）或末地烛！</red>"));
+        if (held.getType() != Material.END_ROD) {
+            sender.sendMessage(MM.deserialize("<red>请先在主手握持末地烛！</red>"));
             return 0;
         }
         TeslaRodAttributes attrs = factory.isTeslaRod(held)
@@ -424,19 +380,18 @@ public final class TeslaCommand {
                 : new TeslaRodAttributes(level, ArcMode.CONTINUOUS, ArcTheme.CLASSIC_CYAN);
         factory.updateRod(held, attrs);
         soundEngine.playSwitchChime(player, 1.9f);
-        String nameLabel = TeslaRodFactory.isLightningRod(held.getType()) ? "避雷针" : "末地烛";
         player.sendMessage(MM.deserialize(
-                "<aqua>⚡ 已将手持" + nameLabel + "注入特斯拉电弧属性 </aqua><white>[Lv." + attrs.level()
+                "<aqua>⚡ 已将手持末地烛注入特斯拉电弧属性 </aqua><white>[Lv." + attrs.level()
                         + " / " + attrs.voltageKv() + " kV]</white>"
         ));
         return Command.SINGLE_SUCCESS;
     }
 
     private void sendHelp(CommandSender sender) {
-        sender.sendMessage(MM.deserialize("<dark_gray>━━━━ </dark_gray><gradient:#F5FDFF:#37E1FF><bold>TeslaEndRod 指令帮助（避雷针 / 末地烛双载体）</bold></gradient><dark_gray> ━━━━</dark_gray>"));
-        sender.sendMessage(MM.deserialize("<yellow>/tesla give [玩家] [等级1-10] [主题] [模式] [载体]</yellow> <gray>- 获取特斯拉避雷针（默认）或末地烛</gray>"));
-        sender.sendMessage(MM.deserialize("<yellow>/tesla enchant [等级1-10]</yellow> <gray>- 为手持避雷针或末地烛赋予特斯拉附魔</gray>"));
-        sender.sendMessage(MM.deserialize("<yellow>/tesla mode <模式></yellow> <gray>- 切换放电模式</gray>"));
+        sender.sendMessage(MM.deserialize("<dark_gray>━━━━ </dark_gray><gradient:#F5FDFF:#37E1FF><bold>TeslaEndRod 指令帮助</bold></gradient><dark_gray> ━━━━</dark_gray>"));
+        sender.sendMessage(MM.deserialize("<yellow>/tesla give [玩家] [等级1-10] [主题] [模式]</yellow> <gray>- 获取特斯拉电弧末地烛</gray>"));
+        sender.sendMessage(MM.deserialize("<yellow>/tesla enchant [等级1-10]</yellow> <gray>- 为手持末地烛赋予特斯拉附魔</gray>"));
+        sender.sendMessage(MM.deserialize("<yellow>/tesla mode <模式></yellow> <gray>- 切换放电模式（continuous / chain_storm / overcharge_beam）</gray>"));
         sender.sendMessage(MM.deserialize("<yellow>/tesla theme <主题></yellow> <gray>- 切换视觉配色</gray>"));
         sender.sendMessage(MM.deserialize("<yellow>/tesla quality <eco|balanced|ultra></yellow> <gray>- 一键切换服务端性能档位</gray>"));
         sender.sendMessage(MM.deserialize("<yellow>/tesla autoaim <on|off|angle <5-60>></yellow> <gray>- 开关准星附近自动索敌或调整半角</gray>"));
@@ -474,16 +429,6 @@ public final class TeslaCommand {
         for (PerformanceProfile p : PerformanceProfile.values()) {
             if (p.id().startsWith(prefix)) {
                 builder.suggest(p.id());
-            }
-        }
-        return builder.buildFuture();
-    }
-
-    private static CompletableFuture<Suggestions> suggestCarriers(SuggestionsBuilder builder) {
-        String prefix = builder.getRemainingLowerCase();
-        for (String c : CARRIER_SUGGESTIONS) {
-            if (c.startsWith(prefix)) {
-                builder.suggest(c);
             }
         }
         return builder.buildFuture();

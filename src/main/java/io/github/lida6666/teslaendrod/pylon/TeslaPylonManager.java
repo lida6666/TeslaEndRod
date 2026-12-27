@@ -5,7 +5,6 @@ import io.github.lida6666.teslaendrod.combat.ShockStatusManager;
 import io.github.lida6666.teslaendrod.combat.TeslaDischargeEngine;
 import io.github.lida6666.teslaendrod.config.PerformanceGuard;
 import io.github.lida6666.teslaendrod.config.PluginConfig;
-import io.github.lida6666.teslaendrod.item.TeslaRodFactory;
 import io.github.lida6666.teslaendrod.keys.TeslaKeys;
 import io.github.lida6666.teslaendrod.math.ArcGeometry;
 import io.github.lida6666.teslaendrod.math.ArcGeometry.ArcParams;
@@ -20,12 +19,12 @@ import org.bukkit.Chunk;
 import org.bukkit.FluidCollisionMode;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
+import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.Directional;
-import org.bukkit.block.data.type.LightningRod;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Display;
 import org.bukkit.entity.Enemy;
@@ -36,7 +35,6 @@ import org.bukkit.entity.Player;
 import org.bukkit.entity.Tameable;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
-import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.util.RayTraceResult;
 import org.bukkit.util.Vector;
 import org.jetbrains.annotations.Nullable;
@@ -53,12 +51,12 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * 管理已放置的特斯拉防御避雷针 / 末地烛电塔（v1.3.0 每秒自动攻击范围内敌人版）：
+ * 管理已放置的特斯拉末地烛防御电塔（每秒自动攻击射程内敌人，射程复用手持射程）：
  * <ul>
  *     <li>通过 {@code nextAttackTick} 时间戳精确调度（默认 20 tick = 每 1.0 秒），不因轮询限流漏攻</li>
  *     <li>识别完整敌人集合：{@link Enemy}、正在追击玩家的 {@link Mob}、以及 PvP 开启时的其他非拥有者玩家</li>
- *     <li>球形攻击半径 + 可选反向射线视线校验（避免隔着实心方块误劈地下洞穴生物或撞到避雷针自身）</li>
- *     <li>默认关闭闲置乱射与双塔电弧桥；单次脉冲前 6 条启用 3D {@code BlockDisplay}，且全程禁用 {@code Particle.FLASH}</li>
+ *     <li>球形攻击半径复用 {@code arc.base-range + arc.range-per-level * (level - 1)}，配反向射线视线校验（避免误劈地下洞穴生物或撞到末地烛自身）</li>
+ *     <li>默认关闭闲置乱射与双塔电弧桥；单次脉冲前 6 条启用 3D {@code BlockDisplay}，全程禁用 {@code Particle.FLASH}</li>
  * </ul>
  */
 public final class TeslaPylonManager {
@@ -83,7 +81,6 @@ public final class TeslaPylonManager {
     private record StrikeCandidate(LivingEntity entity, Vector3f center, float distSq) {
     }
 
-    private final JavaPlugin plugin;
     private final PluginConfig config;
     private final PerformanceGuard guard;
     private final TeslaArcRenderer renderer;
@@ -97,7 +94,6 @@ public final class TeslaPylonManager {
     private int roundRobinCursor;
 
     public TeslaPylonManager(
-            JavaPlugin plugin,
             PluginConfig config,
             PerformanceGuard guard,
             TeslaArcRenderer renderer,
@@ -105,7 +101,6 @@ public final class TeslaPylonManager {
             TeslaDischargeEngine dischargeEngine,
             ShockStatusManager shockManager
     ) {
-        this.plugin = plugin;
         this.config = config;
         this.guard = guard;
         this.renderer = renderer;
@@ -137,11 +132,7 @@ public final class TeslaPylonManager {
         boolean dirty = false;
         for (String line : raw.split("\n")) {
             TeslaPylon pylon = TeslaPylon.deserializeLine(worldId, line);
-            if (pylon == null) {
-                dirty = true;
-                continue;
-            }
-            if (!TeslaRodFactory.isSupportedCarrier(world.getType(pylon.x(), pylon.y(), pylon.z()))) {
+            if (pylon == null || world.getType(pylon.x(), pylon.y(), pylon.z()) != Material.END_ROD) {
                 dirty = true;
                 continue;
             }
@@ -171,8 +162,7 @@ public final class TeslaPylonManager {
                 block.getZ(),
                 level,
                 theme,
-                ownerId,
-                block.getType()
+                ownerId
         );
         addInMemory(pylon);
         // 新放置的电塔 nextAttackTick = 0L，下一 tick 若范围内有敌人立刻触发首次电击
@@ -185,7 +175,6 @@ public final class TeslaPylonManager {
         Vector3f tipVec = TeslaDischargeEngine.toVec3f(tip);
         soundEngine.playPylonActivate(tip);
         renderer.renderImpactBurst(world, renderer.collectReceivers(world, tip.getX(), tip.getY(), tip.getZ()), tipVec, theme, 1.15f, 14, random.nextDouble(), true);
-        pulseLightningRod(block);
     }
 
     public @Nullable TeslaPylon getPylon(Block block) {
@@ -216,7 +205,7 @@ public final class TeslaPylonManager {
 
         double phase = (currentTick % 45) / 45.0;
         double viewDist = config.viewDistance();
-        double defensePlayerRange = Math.max(viewDist, 72.0);
+        double defensePlayerRange = Math.max(viewDist, 80.0);
         boolean allowAmbient = guard.state() != PerformanceGuard.ThrottleState.EMERGENCY;
 
         List<TeslaPylon> validPylons = new ArrayList<>(pylons.size());
@@ -227,7 +216,7 @@ public final class TeslaPylonManager {
             if (world == null || !world.isChunkLoaded(pylon.x() >> 4, pylon.z() >> 4)) {
                 continue;
             }
-            if (!TeslaRodFactory.isSupportedCarrier(world.getType(pylon.x(), pylon.y(), pylon.z()))) {
+            if (world.getType(pylon.x(), pylon.y(), pylon.z()) != Material.END_ROD) {
                 if (stalePylons == null) {
                     stalePylons = new ArrayList<>();
                 }
@@ -367,14 +356,14 @@ public final class TeslaPylonManager {
                 renderer.spawnPylonArc(world, arc, theme, 0.062f, 5, hitMetal, false, phase + random.nextDouble() * 0.2);
             }
 
-            // 每秒自动防御攻击范围内敌人（时间戳调度，防止轮询延迟漏攻）
+            // 每秒自动防御攻击射程内敌人（时间戳调度，防止轮询延迟漏攻）
             if (runtime.nextAttackTick < 0L) {
                 runtime.nextAttackTick = currentTick + runtime.staggerOffset;
             }
             if (PylonTargetingMath.shouldTriggerPulse(currentTick, runtime.nextAttackTick)) {
                 runtime.nextAttackTick = PylonTargetingMath.scheduleNextAttackTick(currentTick, config.pylonAttackIntervalTicks());
                 if (config.pylonAttackHostiles()) {
-                    executeDefenseStrike(world, pylon, pylonBlock, facing, tip, tipVec, theme, phase, hasViewer, attackParams);
+                    executeDefenseStrike(world, pylon, facing, tip, tipVec, theme, phase, hasViewer, attackParams);
                 }
             }
         }
@@ -383,7 +372,6 @@ public final class TeslaPylonManager {
     private void executeDefenseStrike(
             World world,
             TeslaPylon pylon,
-            Block pylonBlock,
             BlockFace facing,
             Location tip,
             Vector3f tipVec,
@@ -392,11 +380,11 @@ public final class TeslaPylonManager {
             boolean hasViewer,
             ArcParams attackParams
     ) {
-        double range = PylonTargetingMath.effectiveRange(config.pylonAttackRange(), config.pylonRangePerLevel(), pylon.level());
+        double range = pylon.effectiveRange(config);
         int targetCap = PylonTargetingMath.effectiveTargetCap(config.pylonMaxTargetsPerPulse());
         boolean requireLos = config.pylonRequireLineOfSight();
 
-        // 沿避雷针朝向外移 0.12 格作为视线检测锚点，避免射线误撞自身方块
+        // 沿末地烛朝向外移 0.12 格作为视线检测锚点，避免射线误撞自身方块
         Location losOrigin = tip.clone().add(
                 facing.getModX() * 0.12,
                 facing.getModY() * 0.12,
@@ -426,7 +414,6 @@ public final class TeslaPylonManager {
         candidates.sort(Comparator.comparingDouble(StrikeCandidate::distSq));
         int hitCount = Math.min(candidates.size(), targetCap);
 
-        pulseLightningRod(pylonBlock);
         soundEngine.playPylonStrike(tip);
 
         if (hasViewer) {
@@ -480,8 +467,8 @@ public final class TeslaPylonManager {
     }
 
     /**
-     * 反向射线视线校验：从目标中心或目标眼睛射向避雷针尖端外侧 {@code losOrigin}，
-     * 距离收缩 {@code 0.65} 格并忽略可穿透方块，避免误撞避雷针自身方块。
+     * 反向射线视线校验：从目标中心或目标眼睛射向末地烛尖端外侧 {@code losOrigin}，
+     * 距离收缩 {@code 0.65} 格并忽略可穿透方块，避免误撞末地烛自身方块。
      */
     private static boolean hasLineOfSight(World world, Location losOrigin, LivingEntity target, Vector3f targetCenter) {
         if (isPointVisibleToOrigin(world, losOrigin, targetCenter.x, targetCenter.y, targetCenter.z)) {
@@ -527,33 +514,6 @@ public final class TeslaPylonManager {
             return directional.getFacing();
         }
         return BlockFace.UP;
-    }
-
-    private void pulseLightningRod(Block block) {
-        if (!config.pylonRedstonePulse()) {
-            return;
-        }
-        if (!(block.getBlockData() instanceof LightningRod rod)) {
-            return;
-        }
-        rod.setPowered(true);
-        block.setBlockData(rod, true);
-
-        final UUID worldId = block.getWorld().getUID();
-        final int bx = block.getX();
-        final int by = block.getY();
-        final int bz = block.getZ();
-        Bukkit.getScheduler().runTaskLater(plugin, () -> {
-            World w = Bukkit.getWorld(worldId);
-            if (w == null || !w.isChunkLoaded(bx >> 4, bz >> 4)) {
-                return;
-            }
-            Block current = w.getBlockAt(bx, by, bz);
-            if (current.getBlockData() instanceof LightningRod currentRod && currentRod.isPowered()) {
-                currentRod.setPowered(false);
-                current.setBlockData(currentRod, true);
-            }
-        }, 4L);
     }
 
     private void addInMemory(TeslaPylon pylon) {

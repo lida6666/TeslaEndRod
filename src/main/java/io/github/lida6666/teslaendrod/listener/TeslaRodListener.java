@@ -32,7 +32,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * 处理手持特斯拉电弧避雷针 / 末地烛的交互事件、实体左键攻击触发、持续放电防抖开关、模式/配色切换及冷却控制。
+ * 处理手持特斯拉电弧末地烛的交互事件、实体左键攻击触发、持续放电防抖开关、模式/配色切换及冷却控制。
  */
 public final class TeslaRodListener implements Listener {
 
@@ -101,7 +101,7 @@ public final class TeslaRodListener implements Listener {
         }
         if (!player.hasPermission("teslaendrod.use")) {
             event.setCancelled(true);
-            player.sendActionBar(MM.deserialize("<red>你没有使用特斯拉电弧武器的权限</red>"));
+            player.sendActionBar(MM.deserialize("<red>你没有使用特斯拉电弧末地烛的权限</red>"));
             return;
         }
 
@@ -138,7 +138,7 @@ public final class TeslaRodListener implements Listener {
             return;
         }
 
-        // Shift + 右键方块：允许放置为特斯拉避雷针 / 线圈电塔
+        // Shift + 右键方块：允许放置为特斯拉末地烛电塔
         if (sneaking && action == Action.RIGHT_CLICK_BLOCK) {
             stopStreaming(player);
             if (!config.pylonEnabled() || !player.hasPermission("teslaendrod.place")) {
@@ -156,11 +156,6 @@ public final class TeslaRodListener implements Listener {
                 case CHAIN_STORM -> {
                     if (tryConsumeCooldown(player, config.cooldownChainStorm(), "连锁风暴")) {
                         dischargeEngine.fireChainStorm(player, hand, attrs);
-                    }
-                }
-                case TESLA_NOVA -> {
-                    if (tryConsumeCooldown(player, config.cooldownTeslaNova(), "特斯拉新星")) {
-                        dischargeEngine.fireTeslaNova(player, hand, attrs);
                     }
                 }
                 case OVERCHARGE_BEAM -> {

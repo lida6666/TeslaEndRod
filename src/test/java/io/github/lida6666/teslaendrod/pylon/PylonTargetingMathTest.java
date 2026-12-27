@@ -1,5 +1,6 @@
 package io.github.lida6666.teslaendrod.pylon;
 
+import io.github.lida6666.teslaendrod.model.ArcMode;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
 
@@ -9,13 +10,25 @@ class PylonTargetingMathTest {
 
     @Test
     void effectiveRangeScalesWithLevelAndClampsBounds() {
-        assertEquals(14.0, PylonTargetingMath.effectiveRange(14.0, 1.0, 1), 1e-6);
-        assertEquals(16.0, PylonTargetingMath.effectiveRange(14.0, 1.0, 3), 1e-6);
-        assertEquals(23.0, PylonTargetingMath.effectiveRange(14.0, 1.0, 10), 1e-6);
+        // 手持与放置电塔共用的默认射程配置：base-range=26.0, range-per-level=6.0
+        assertEquals(26.0, PylonTargetingMath.effectiveRange(26.0, 6.0, 1), 1e-6);
+        assertEquals(38.0, PylonTargetingMath.effectiveRange(26.0, 6.0, 3), 1e-6);
+        assertEquals(50.0, PylonTargetingMath.effectiveRange(26.0, 6.0, 5), 1e-6);
+        assertEquals(80.0, PylonTargetingMath.effectiveRange(26.0, 6.0, 10), 1e-6);
         // 超出 1~10 区间会被截断
-        assertEquals(14.0, PylonTargetingMath.effectiveRange(14.0, 1.0, 0), 1e-6);
-        assertEquals(23.0, PylonTargetingMath.effectiveRange(14.0, 1.0, 25), 1e-6);
+        assertEquals(26.0, PylonTargetingMath.effectiveRange(26.0, 6.0, 0), 1e-6);
+        assertEquals(80.0, PylonTargetingMath.effectiveRange(26.0, 6.0, 25), 1e-6);
         assertEquals(2.0, PylonTargetingMath.effectiveRange(0.5, 0.0, 1), 1e-6);
+    }
+
+    @Test
+    void arcModeOnlyKeepsThreeModesWithoutTeslaNova() {
+        assertEquals(3, ArcMode.values().length);
+        assertEquals(ArcMode.CONTINUOUS, ArcMode.fromId("continuous"));
+        assertEquals(ArcMode.CHAIN_STORM, ArcMode.fromId("chain_storm"));
+        assertEquals(ArcMode.OVERCHARGE_BEAM, ArcMode.fromId("overcharge_beam"));
+        assertNull(ArcMode.fromId("tesla_nova"));
+        assertEquals(ArcMode.CONTINUOUS, ArcMode.OVERCHARGE_BEAM.next());
     }
 
     @Test

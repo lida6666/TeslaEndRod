@@ -6,7 +6,7 @@ import java.util.Arrays;
 import java.util.Locale;
 
 /**
- * 特斯拉电弧末地烛的四种放电模式。
+ * 特斯拉电弧末地烛的三种放电模式。
  */
 public enum ArcMode {
 
@@ -21,12 +21,6 @@ public enum ArcMode {
             "连锁风暴",
             "<light_purple>连锁风暴</light_purple>",
             "三股编织高压电弧，逐帧向周围大范围连锁扩散"
-    ),
-    TESLA_NOVA(
-            "tesla_nova",
-            "特斯拉新星",
-            "<gold>特斯拉新星</gold>",
-            "0.4s 电磁内爆蓄力后引爆 360° 球形特斯拉电牢"
     ),
     OVERCHARGE_BEAM(
             "overcharge_beam",

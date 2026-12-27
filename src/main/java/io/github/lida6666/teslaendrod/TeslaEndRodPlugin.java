@@ -57,7 +57,7 @@ public final class TeslaEndRodPlugin extends JavaPlugin {
         this.arcRenderer = new TeslaArcRenderer(pluginConfig, performanceGuard, displayManager);
         this.shockStatusManager = new ShockStatusManager(performanceGuard, arcRenderer, soundEngine);
         this.dischargeEngine = new TeslaDischargeEngine(this, pluginConfig, arcRenderer, soundEngine, shockStatusManager);
-        this.pylonManager = new TeslaPylonManager(this, pluginConfig, performanceGuard, arcRenderer, soundEngine, dischargeEngine, shockStatusManager);
+        this.pylonManager = new TeslaPylonManager(pluginConfig, performanceGuard, arcRenderer, soundEngine, dischargeEngine, shockStatusManager);
         this.rodListener = new TeslaRodListener(pluginConfig, rodFactory, dischargeEngine, arcRenderer, soundEngine);
 
         PluginManager pm = getServer().getPluginManager();
@@ -179,7 +179,7 @@ public final class TeslaEndRodPlugin extends JavaPlugin {
         // 4. 触电窜动电弧与地面电离余烬
         shockStatusManager.tick(tickCounter);
 
-        // 5. 特斯拉避雷针 / 线圈电塔
+        // 5. 特斯拉末地烛电塔
         pylonManager.tick(tickCounter);
 
         // 6. 3D Display 缩细插值与到期回收

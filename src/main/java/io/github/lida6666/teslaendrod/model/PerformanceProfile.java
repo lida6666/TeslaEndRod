@@ -28,7 +28,6 @@ public enum PerformanceProfile {
             6,
             20,
             4.0,
-            10,
             10
     ),
     BALANCED(
@@ -49,7 +48,6 @@ public enum PerformanceProfile {
             4,
             20,
             5.0,
-            14,
             16
     ),
     ULTRA(
@@ -70,7 +68,6 @@ public enum PerformanceProfile {
             3,
             20,
             7.0,
-            20,
             24
     );
 
@@ -91,7 +88,6 @@ public enum PerformanceProfile {
     private final int pylonBridgeIntervalTicks;
     private final int pylonAttackIntervalTicks;
     private final double conductiveSnapRadius;
-    private final int novaAmbientBolts;
     private final int overchargeRadialBolts;
 
     PerformanceProfile(
@@ -112,7 +108,6 @@ public enum PerformanceProfile {
             int pylonBridgeIntervalTicks,
             int pylonAttackIntervalTicks,
             double conductiveSnapRadius,
-            int novaAmbientBolts,
             int overchargeRadialBolts
     ) {
         this.id = id;
@@ -132,7 +127,6 @@ public enum PerformanceProfile {
         this.pylonBridgeIntervalTicks = pylonBridgeIntervalTicks;
         this.pylonAttackIntervalTicks = pylonAttackIntervalTicks;
         this.conductiveSnapRadius = conductiveSnapRadius;
-        this.novaAmbientBolts = novaAmbientBolts;
         this.overchargeRadialBolts = overchargeRadialBolts;
     }
 
@@ -153,7 +147,6 @@ public enum PerformanceProfile {
     public int pylonBridgeIntervalTicks() { return pylonBridgeIntervalTicks; }
     public int pylonAttackIntervalTicks() { return pylonAttackIntervalTicks; }
     public double conductiveSnapRadius() { return conductiveSnapRadius; }
-    public int novaAmbientBolts() { return novaAmbientBolts; }
     public int overchargeRadialBolts() { return overchargeRadialBolts; }
 
     public static @Nullable PerformanceProfile fromId(@Nullable String raw) {

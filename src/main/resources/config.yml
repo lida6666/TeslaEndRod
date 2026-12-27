@@ -21,7 +21,7 @@ performance:
     emergency-mspt: 46.0
 
 arc:
-  # 基础射程与每级附魔增加的射程（格） / Base range and range per enchantment level (blocks)
+  # 基础射程与每级附魔增加的射程（格，手持与放置电塔共用） / Shared range for handheld and placed towers
   base-range: 26.0
   range-per-level: 6.0
 
@@ -72,7 +72,6 @@ damage:
   continuous-damage-per-hit: 2.5
   snap-damage: 7.0
   chain-storm-damage: 8.5
-  nova-damage: 10.0
   overcharge-damage: 16.0
 
   # 附魔等级每高于 1 级增加的伤害倍率（0.25 = +25%/级） / Damage bonus per level above 1
@@ -81,27 +80,22 @@ damage:
 cooldown-ticks:
   snap: 5
   chain-storm: 22
-  tesla-nova: 45
   overcharge-beam: 55
 
 pylon:
-  # 是否启用放置后的特斯拉防御电塔 / Enable placed Tesla defense towers
+  # 是否启用放置后的特斯拉末地烛防御电塔 / Enable placed Tesla defense towers
+  # 说明：电塔攻击射程直接复用 arc.base-range 与 arc.range-per-level
   enabled: true
   # 自动攻击范围内敌人（敌对生物、正在追击玩家的中立生物；PvP 开启时含其他玩家）
   attack-hostiles: true
   # 防御攻击间隔（tick）：20 tick = 每 1.0 秒攻击一次；填 -1 跟随预设
   attack-interval-ticks: 20
-  # 基础球形攻击半径（格）与每级附魔增加半径（格）
-  attack-range: 14.0
-  range-per-level: 1.0
   # 每次攻击基础伤害（按附魔等级倍率加成）
   attack-damage: 6.0
   # 单次脉冲最多同时攻击目标数（0 表示不限）
   max-targets-per-pulse: 16
   # 是否检测视线遮挡（防止隔着实心方块误劈地下怪物）
   require-line-of-sight: true
-  # 避雷针电塔放电/激活时是否触发原版通电白光与红石脉冲（4 tick）
-  redstone-pulse-on-zap: true
   # 闲置时随机朝天放电间隔（tick）：0 表示关闭（默认），填写正数可开启
   ambient-arc-interval-ticks: 0
   # 双电塔之间“雅各布天梯”共振电弧桥距离（格）：0.0 表示关闭（默认）

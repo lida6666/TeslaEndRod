@@ -42,7 +42,6 @@ public final class PluginConfig {
     private boolean displaySheathEnabled;
     private boolean displayOnForks;
     private int streamIntervalTicks;
-    private int novaAmbientBolts;
     private int overchargeRadialBolts;
     private boolean enableBlockDisplayBeams;
     private boolean enableTrailStreamers;
@@ -57,27 +56,22 @@ public final class PluginConfig {
     private double continuousDamagePerHit;
     private double snapDamage;
     private double chainStormDamage;
-    private double novaDamage;
     private double overchargeDamage;
     private double damageLevelMultiplier;
 
     private int cooldownSnap;
     private int cooldownChainStorm;
-    private int cooldownTeslaNova;
     private int cooldownOverchargeBeam;
 
     private boolean pylonEnabled;
     private int pylonAmbientArcIntervalTicks;
     private int pylonBridgeIntervalTicks;
     private double pylonBridgeRange;
-    private double pylonAttackRange;
-    private double pylonRangePerLevel;
     private boolean pylonAttackHostiles;
     private double pylonAttackDamage;
     private int pylonAttackIntervalTicks;
     private int pylonMaxTargetsPerPulse;
     private boolean pylonRequireLineOfSight;
-    private boolean pylonRedstonePulse;
 
     private boolean soundEnabled;
     private double soundVolumeMultiplier;
@@ -140,7 +134,6 @@ public final class PluginConfig {
         displaySheathEnabled = profile.displaySheathEnabled();
         displayOnForks = profile.displayOnForks();
         streamIntervalTicks = profile.streamIntervalTicks();
-        novaAmbientBolts = profile.novaAmbientBolts();
         overchargeRadialBolts = profile.overchargeRadialBolts();
 
         enableBlockDisplayBeams = c.getBoolean("arc.enable-block-display-beams", true);
@@ -155,13 +148,11 @@ public final class PluginConfig {
         continuousDamagePerHit = Math.max(0.0, c.getDouble("damage.continuous-damage-per-hit", 2.5));
         snapDamage = Math.max(0.0, c.getDouble("damage.snap-damage", 7.0));
         chainStormDamage = Math.max(0.0, c.getDouble("damage.chain-storm-damage", 8.5));
-        novaDamage = Math.max(0.0, c.getDouble("damage.nova-damage", 10.0));
         overchargeDamage = Math.max(0.0, c.getDouble("damage.overcharge-damage", 16.0));
         damageLevelMultiplier = Math.max(0.0, c.getDouble("damage.damage-level-multiplier", 0.25));
 
         cooldownSnap = Math.max(0, c.getInt("cooldown-ticks.snap", 5));
         cooldownChainStorm = Math.max(0, c.getInt("cooldown-ticks.chain-storm", 22));
-        cooldownTeslaNova = Math.max(0, c.getInt("cooldown-ticks.tesla-nova", 45));
         cooldownOverchargeBeam = Math.max(0, c.getInt("cooldown-ticks.overcharge-beam", 55));
 
         pylonEnabled = c.getBoolean("pylon.enabled", true);
@@ -169,15 +160,12 @@ public final class PluginConfig {
         pylonAmbientArcIntervalTicks = rawAmbient < 0 ? profile.pylonAmbientIntervalTicks() : rawAmbient;
         pylonBridgeIntervalTicks = profile.pylonBridgeIntervalTicks();
         pylonBridgeRange = Math.max(0.0, c.getDouble("pylon.bridge-range", 0.0));
-        pylonAttackRange = Math.max(2.0, c.getDouble("pylon.attack-range", 14.0));
-        pylonRangePerLevel = Math.max(0.0, c.getDouble("pylon.range-per-level", 1.0));
         pylonAttackHostiles = c.getBoolean("pylon.attack-hostiles", true);
         pylonAttackDamage = Math.max(0.0, c.getDouble("pylon.attack-damage", 6.0));
         int rawAttackInterval = c.getInt("pylon.attack-interval-ticks", 20);
         pylonAttackIntervalTicks = rawAttackInterval > 0 ? Math.max(2, rawAttackInterval) : profile.pylonAttackIntervalTicks();
         pylonMaxTargetsPerPulse = Math.max(0, c.getInt("pylon.max-targets-per-pulse", 16));
         pylonRequireLineOfSight = c.getBoolean("pylon.require-line-of-sight", true);
-        pylonRedstonePulse = c.getBoolean("pylon.redstone-pulse-on-zap", true);
 
         soundEnabled = c.getBoolean("sound.enabled", true);
         soundVolumeMultiplier = Math.clamp(c.getDouble("sound.volume-multiplier", 1.0), 0.0, 2.5);
@@ -232,7 +220,6 @@ public final class PluginConfig {
     public boolean displaySheathEnabled() { return displaySheathEnabled; }
     public boolean displayOnForks() { return displayOnForks; }
     public int streamIntervalTicks() { return streamIntervalTicks; }
-    public int novaAmbientBolts() { return novaAmbientBolts; }
     public int overchargeRadialBolts() { return overchargeRadialBolts; }
     public boolean enableBlockDisplayBeams() { return enableBlockDisplayBeams; }
     public boolean enableTrailStreamers() { return enableTrailStreamers; }
@@ -247,27 +234,22 @@ public final class PluginConfig {
     public double continuousDamagePerHit() { return continuousDamagePerHit; }
     public double snapDamage() { return snapDamage; }
     public double chainStormDamage() { return chainStormDamage; }
-    public double novaDamage() { return novaDamage; }
     public double overchargeDamage() { return overchargeDamage; }
     public double damageLevelMultiplier() { return damageLevelMultiplier; }
 
     public int cooldownSnap() { return cooldownSnap; }
     public int cooldownChainStorm() { return cooldownChainStorm; }
-    public int cooldownTeslaNova() { return cooldownTeslaNova; }
     public int cooldownOverchargeBeam() { return cooldownOverchargeBeam; }
 
     public boolean pylonEnabled() { return pylonEnabled; }
     public int pylonAmbientArcIntervalTicks() { return pylonAmbientArcIntervalTicks; }
     public int pylonBridgeIntervalTicks() { return pylonBridgeIntervalTicks; }
     public double pylonBridgeRange() { return pylonBridgeRange; }
-    public double pylonAttackRange() { return pylonAttackRange; }
-    public double pylonRangePerLevel() { return pylonRangePerLevel; }
     public boolean pylonAttackHostiles() { return pylonAttackHostiles; }
     public double pylonAttackDamage() { return pylonAttackDamage; }
     public int pylonAttackIntervalTicks() { return pylonAttackIntervalTicks; }
     public int pylonMaxTargetsPerPulse() { return pylonMaxTargetsPerPulse; }
     public boolean pylonRequireLineOfSight() { return pylonRequireLineOfSight; }
-    public boolean pylonRedstonePulse() { return pylonRedstonePulse; }
 
     public boolean soundEnabled() { return soundEnabled; }
     public double soundVolumeMultiplier() { return soundVolumeMultiplier; }
