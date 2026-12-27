@@ -55,7 +55,7 @@ public final class TeslaEndRodPlugin extends JavaPlugin {
         this.displayManager = new DisplayEntityManager(pluginConfig, performanceGuard);
         this.soundEngine = new TeslaSoundEngine(pluginConfig);
         this.arcRenderer = new TeslaArcRenderer(pluginConfig, performanceGuard, displayManager);
-        this.shockStatusManager = new ShockStatusManager(performanceGuard, arcRenderer, soundEngine);
+        this.shockStatusManager = new ShockStatusManager(pluginConfig, performanceGuard, arcRenderer, soundEngine);
         this.dischargeEngine = new TeslaDischargeEngine(this, pluginConfig, arcRenderer, soundEngine, shockStatusManager);
         this.pylonManager = new TeslaPylonManager(pluginConfig, performanceGuard, arcRenderer, soundEngine, dischargeEngine, shockStatusManager);
         this.rodListener = new TeslaRodListener(pluginConfig, rodFactory, dischargeEngine, arcRenderer, soundEngine);

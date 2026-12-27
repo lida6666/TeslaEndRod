@@ -8,6 +8,7 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
+import io.github.lida6666.teslaendrod.config.ParticleRateScaler;
 import io.github.lida6666.teslaendrod.config.PerformanceGuard;
 import io.github.lida6666.teslaendrod.config.PluginConfig;
 import io.github.lida6666.teslaendrod.item.TeslaRodFactory;
@@ -36,11 +37,12 @@ import java.util.concurrent.CompletableFuture;
 
 /**
  * Paper 26.x 原生 Brigadier 指令树：{@code /tesla}（别名 {@code /teslarod}、{@code /ter}）。
- * 支持通过 {@code /tesla quality <eco|balanced|ultra>} 一键切换性能档位。
+ * 支持通过 {@code /tesla quality} 与 {@code /tesla particle <0-200>} 实时调节性能与带宽。
  */
 public final class TeslaCommand {
 
     private static final MiniMessage MM = MiniMessage.miniMessage();
+    private static final List<String> PARTICLE_SUGGESTIONS = List.of("0", "25", "50", "75", "100", "150", "200");
 
     private final PluginConfig config;
     private final PerformanceGuard guard;
@@ -83,6 +85,7 @@ public final class TeslaCommand {
                 .then(buildModeCommand())
                 .then(buildThemeCommand())
                 .then(buildQualityCommand())
+                .then(buildParticleCommand())
                 .then(buildAutoAimCommand())
                 .then(buildInfoCommand())
                 .then(buildClearCommand())
@@ -238,12 +241,40 @@ public final class TeslaCommand {
                                 return 0;
                             }
                             config.setProfileAndSave(profile);
+                            int scaledBudget = ParticleRateScaler.scaleBudget(config.maxParticlesPerTick(), config.particleRatePercent());
                             sender.sendMessage(MM.deserialize(
                                     "<green>⚡ 已切换性能档位为 </green><aqua>" + profile.id()
                                             + "</aqua> <gray>(" + profile.displayName()
-                                            + " | 粒子预算 " + config.maxParticlesPerTick()
-                                            + "/tick | Display上限 " + config.maxActiveDisplays() + ")</gray>"
+                                            + " | 粒子预算 " + scaledBudget
+                                            + "/tick [" + config.particleRatePercent() + "%]"
+                                            + " | Display上限 " + config.maxActiveDisplays() + ")</gray>"
                             ));
+                            return Command.SINGLE_SUCCESS;
+                        }));
+    }
+
+    private LiteralArgumentBuilder<CommandSourceStack> buildParticleCommand() {
+        return Commands.literal("particle")
+                .requires(src -> src.getSender().hasPermission("teslaendrod.admin"))
+                .then(Commands.argument("percent", IntegerArgumentType.integer(ParticleRateScaler.MIN_PERCENT, ParticleRateScaler.MAX_PERCENT))
+                        .suggests((ctx, builder) -> suggestParticlePercents(builder))
+                        .executes(ctx -> {
+                            int percent = IntegerArgumentType.getInteger(ctx, "percent");
+                            config.setParticleRatePercentAndSave(percent);
+                            int scaledBudget = ParticleRateScaler.scaleBudget(
+                                    guard.effectiveParticleBudget(config.maxParticlesPerTick()),
+                                    config.particleRatePercent()
+                            );
+                            if (config.particleRatePercent() == 0) {
+                                ctx.getSource().getSender().sendMessage(MM.deserialize(
+                                        "<yellow>⚡ 粒子特效率已设为 0%（已关闭全部粒子发包，保留 3D 光束与伤害）。</yellow>"
+                                ));
+                            } else {
+                                ctx.getSource().getSender().sendMessage(MM.deserialize(
+                                        "<green>⚡ 粒子特效率已调整为 </green><aqua>" + config.particleRatePercent()
+                                                + "%</aqua> <gray>(当前每 tick 粒子预算 " + scaledBudget + "/tick)</gray>"
+                                ));
+                            }
                             return Command.SINGLE_SUCCESS;
                         }));
     }
@@ -299,7 +330,8 @@ public final class TeslaCommand {
                             + "> <dark_gray>|</dark_gray> MSPT: <white>" + String.format(Locale.US, "%.1fms", guard.lastMspt())
                             + "</white> <dark_gray>|</dark_gray> TPS: <white>" + String.format(Locale.US, "%.1f", guard.lastTps()) + "</white>"));
                     sender.sendMessage(MM.deserialize("<gray>粒子: <white>" + renderer.lastTickParticleCount() + "/" + renderer.currentTickBudget()
-                            + "</white> <dark_gray>|</dark_gray> Display: <white>" + displayManager.activeCount() + "/" + config.maxActiveDisplays()
+                            + " (特效率 " + config.particleRatePercent() + "%)</white>"
+                            + " <dark_gray>|</dark_gray> Display: <white>" + displayManager.activeCount() + "/" + config.maxActiveDisplays()
                             + "</white> <dark_gray>|</dark_gray> 余晖: <white>" + renderer.activeArcCount() + "/" + config.maxActiveArcs()
                             + "</white> <dark_gray>|</dark_gray> 电塔: <white>" + pylonManager.pylonCount()
                             + " (每" + String.format(Locale.US, "%.1fs", config.pylonAttackIntervalTicks() / 20.0)
@@ -335,7 +367,10 @@ public final class TeslaCommand {
                 .requires(src -> src.getSender().hasPermission("teslaendrod.admin"))
                 .executes(ctx -> {
                     config.reload();
-                    ctx.getSource().getSender().sendMessage(MM.deserialize("<green>⚡ TeslaEndRod config.yml 已热重载（当前档位: " + config.profile().id() + "）。</green>"));
+                    ctx.getSource().getSender().sendMessage(MM.deserialize(
+                            "<green>⚡ TeslaEndRod config.yml 已热重载（档位: " + config.profile().id()
+                                    + "，粒子特效率: " + config.particleRatePercent() + "%）。</green>"
+                    ));
                     return Command.SINGLE_SUCCESS;
                 });
     }
@@ -394,8 +429,9 @@ public final class TeslaCommand {
         sender.sendMessage(MM.deserialize("<yellow>/tesla mode <模式></yellow> <gray>- 切换放电模式（continuous / chain_storm / overcharge_beam）</gray>"));
         sender.sendMessage(MM.deserialize("<yellow>/tesla theme <主题></yellow> <gray>- 切换视觉配色</gray>"));
         sender.sendMessage(MM.deserialize("<yellow>/tesla quality <eco|balanced|ultra></yellow> <gray>- 一键切换服务端性能档位</gray>"));
+        sender.sendMessage(MM.deserialize("<yellow>/tesla particle <0-200></yellow> <gray>- 按百分比调整粒子特效率（省带宽）</gray>"));
         sender.sendMessage(MM.deserialize("<yellow>/tesla autoaim <on|off|angle <5-60>></yellow> <gray>- 开关准星附近自动索敌或调整半角</gray>"));
-        sender.sendMessage(MM.deserialize("<yellow>/tesla info</yellow> <gray>- 查看 MSPT / TPS 保护 / 粒子与 Display 实时监控</gray>"));
+        sender.sendMessage(MM.deserialize("<yellow>/tesla info</yellow> <gray>- 查看 MSPT / TPS 保护 / 粒子特效率与 Display 监控</gray>"));
         sender.sendMessage(MM.deserialize("<yellow>/tesla clear</yellow> <gray>- 清理所有活跃电弧与 3D 展示实体</gray>"));
         sender.sendMessage(MM.deserialize("<yellow>/tesla reload</yellow> <gray>- 热重载配置文件</gray>"));
     }
@@ -429,6 +465,16 @@ public final class TeslaCommand {
         for (PerformanceProfile p : PerformanceProfile.values()) {
             if (p.id().startsWith(prefix)) {
                 builder.suggest(p.id());
+            }
+        }
+        return builder.buildFuture();
+    }
+
+    private static CompletableFuture<Suggestions> suggestParticlePercents(SuggestionsBuilder builder) {
+        String prefix = builder.getRemainingLowerCase();
+        for (String val : PARTICLE_SUGGESTIONS) {
+            if (val.startsWith(prefix)) {
+                builder.suggest(val);
             }
         }
         return builder.buildFuture();

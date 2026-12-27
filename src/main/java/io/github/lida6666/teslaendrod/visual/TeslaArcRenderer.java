@@ -1,5 +1,6 @@
 package io.github.lida6666.teslaendrod.visual;
 
+import io.github.lida6666.teslaendrod.config.ParticleRateScaler;
 import io.github.lida6666.teslaendrod.config.PerformanceGuard;
 import io.github.lida6666.teslaendrod.config.PluginConfig;
 import io.github.lida6666.teslaendrod.math.ArcGeometry;
@@ -363,31 +364,35 @@ public final class TeslaArcRenderer {
             }
         }
 
-        // 2. 首帧粒子栈（施法者第一人称近距自动淡化）
-        renderParticleLayers(world, receivers, caster, tree, theme, 1.0f, phaseOffset, true, reservePriority);
+        int percent = config.particleRatePercent();
+        if (percent > 0) {
+            // 2. 首帧粒子栈（施法者第一人称近距自动淡化）
+            renderParticleLayers(world, receivers, caster, tree, theme, 1.0f, phaseOffset, true, reservePriority);
 
-        // 3. 爆闪仅在目标落点且远离玩家眼睛（>= flashMinEyeDistance）时发送，彻底杜绝手部/近距闪屏！
-        if (config.enableColoredFlashes() && withImpactBurst && allowTargetFlash) {
-            List<Player> safeFlashReceivers = filterSafeFlashReceivers(receivers, t.x, t.y, t.z, config.flashMinEyeDistance());
-            if (!safeFlashReceivers.isEmpty()) {
-                spawnParticle(world, safeFlashReceivers, Particle.FLASH, t.x, t.y, t.z, 1, 0, 0, 0, 0, theme.sampleFlashColor(phaseOffset + 0.35), true, reservePriority);
+            // 3. 爆闪仅在目标落点且远离玩家眼睛（>= flashMinEyeDistance）时发送，彻底杜绝手部/近距闪屏！
+            if (config.enableColoredFlashes() && withImpactBurst && allowTargetFlash) {
+                List<Player> safeFlashReceivers = filterSafeFlashReceivers(receivers, t.x, t.y, t.z, config.flashMinEyeDistance());
+                if (!safeFlashReceivers.isEmpty()) {
+                    spawnParticle(world, safeFlashReceivers, Particle.FLASH, t.x, t.y, t.z, 1, 0, 0, 0, 0, theme.sampleFlashColor(phaseOffset + 0.35), true, reservePriority);
+                }
+            }
+
+            // 4. 端点等离子冲击波环与迸裂火花
+            if (withImpactBurst) {
+                int burstPoints = config.displaySheathEnabled() ? 22 : 12;
+                renderImpactBurst(world, receivers, t, theme, 1.35f, burstPoints, phaseOffset, reservePriority);
             }
         }
 
-        // 4. 端点等离子冲击波环与迸裂火花
-        if (withImpactBurst) {
-            int burstPoints = config.displaySheathEnabled() ? 22 : 12;
-            renderImpactBurst(world, receivers, t, theme, 1.35f, burstPoints, phaseOffset, reservePriority);
-        }
-
-        // 5. 注册多 tick 扭动上升余晖
-        if (lifeTicks > 1 && (guard.allowDecorativeEffects() || reservePriority)) {
+        // 5. 注册多 tick 扭动上升余晖（按粒子特效率阶梯缩减）
+        int afterglowTicks = ParticleRateScaler.scaleAfterglowTicks(lifeTicks, percent);
+        if (afterglowTicks > 0 && (guard.allowDecorativeEffects() || reservePriority)) {
             int maxArcs = config.maxActiveArcs();
             if (activeArcs.size() >= maxArcs) {
                 activeArcs.removeFirst();
             }
             activeArcs.add(new ActiveArc(
-                    world, tree, theme, lifeTicks - 1, phaseOffset + 0.08,
+                    world, tree, theme, afterglowTicks, phaseOffset + 0.08,
                     morphAmplitude, thermalRiseY,
                     config.enableTrailStreamers() && guard.state() == PerformanceGuard.ThrottleState.NORMAL,
                     caster != null ? caster.getUniqueId() : null,
@@ -438,18 +443,25 @@ public final class TeslaArcRenderer {
             boolean includeTrails,
             boolean reservePriority
     ) {
-        int extraAllowance = reservePriority ? PYLON_RESERVED_BUDGET : 0;
-        if (particlesThisTick >= currentTickBudget + 64 + extraAllowance) {
+        int percent = config.particleRatePercent();
+        if (percent <= 0) {
             return;
         }
-        double baseStep = config.particleStep();
+        int extraAllowance = reservePriority ? ParticleRateScaler.scaleBudget(PYLON_RESERVED_BUDGET, percent) : 0;
+        int highBonus = ParticleRateScaler.scaleBudget(64, percent);
+        if (particlesThisTick >= currentTickBudget + highBonus + extraAllowance) {
+            return;
+        }
+        double rawBaseStep = config.particleStep();
+        double baseStep = ParticleRateScaler.scaleStep(rawBaseStep, percent);
+        int coronaStride = ParticleRateScaler.coronaStride(percent);
         double step = intensity >= 0.99f ? baseStep : baseStep * (1.0 + (1.0 - intensity) * 1.15);
         if (guard.state() == PerformanceGuard.ThrottleState.THROTTLED) {
             step *= 1.45;
         } else if (guard.state() == PerformanceGuard.ThrottleState.EMERGENCY) {
             step *= 2.2;
         }
-        boolean wideSpacing = baseStep >= 0.18;
+        boolean wideSpacing = rawBaseStep >= 0.18;
 
         // 计算施法者第一人称防遮挡保护区
         double clearRadius = caster != null ? config.firstPersonClearRadius() : 0.0;
@@ -486,7 +498,7 @@ public final class TeslaArcRenderer {
                 continue;
             }
             int gen = seg.generation();
-            if (gen == 2 && guard.state() != PerformanceGuard.ThrottleState.NORMAL) {
+            if (gen == 2 && (guard.state() != PerformanceGuard.ThrottleState.NORMAL || percent < 60)) {
                 continue;
             }
             double localStep = gen == 0 ? step : (gen == 1 ? step * 1.4 : step * 2.0);
@@ -524,6 +536,9 @@ public final class TeslaArcRenderer {
                     insideClearZone = (ex * ex + ey * ey + ez * ez) < clearRadiusSq;
                 }
 
+                boolean emitCorona = coronaStride > 0
+                        && (gen == 0 ? (i % coronaStride == 0) : (gen == 1 && i % (coronaStride * 2) == 0));
+
                 if (insideClearZone) {
                     // 施法者眼前：仅保留极细光芯，零烟雾零眩光
                     if (gen == 0 && i % 2 == 0) {
@@ -534,7 +549,7 @@ public final class TeslaArcRenderer {
                         if (!spawnParticle(world, otherReceivers, Particle.DUST, x, y, z, 1, 0, 0, 0, 0, coreOpt, false, reservePriority)) {
                             break;
                         }
-                        if (gen == 0 || (gen == 1 && i % 2 == 0)) {
+                        if (emitCorona) {
                             double j = gen == 0 ? 0.05 : 0.03;
                             spawnParticle(world, otherReceivers, Particle.DUST_COLOR_TRANSITION, x, y, z, 1, j, j, j, 0, coronaOpt, false, reservePriority);
                         }
@@ -543,14 +558,15 @@ public final class TeslaArcRenderer {
                     if (!spawnParticle(world, receivers, Particle.DUST, x, y, z, 1, 0, 0, 0, 0, coreOpt, false, reservePriority)) {
                         break;
                     }
-                    if (gen == 0 || (gen == 1 && i % 2 == 0)) {
+                    if (emitCorona) {
                         double j = gen == 0 ? 0.05 : 0.03;
                         spawnParticle(world, receivers, Particle.DUST_COLOR_TRANSITION, x, y, z, 1, j, j, j, 0, coronaOpt, false, reservePriority);
                     }
                 }
             }
 
-            if (intensity >= 0.45f && particlesThisTick < currentTickBudget + extraAllowance) {
+            if (intensity >= 0.45f && particlesThisTick < currentTickBudget + extraAllowance
+                    && (percent >= 100 || random.nextInt(100) < percent)) {
                 boolean bInsideClear = hasCasterClearZone && distSq(b.x, b.y, b.z, eyeX, eyeY, eyeZ) < clearRadiusSq;
                 List<Player> sparkTargets = bInsideClear ? otherReceivers : receivers;
                 if (!sparkTargets.isEmpty()) {
@@ -567,17 +583,23 @@ public final class TeslaArcRenderer {
         if (intensity >= 0.99f) {
             Vector3f o = tree.origin();
             Vector3f t = tree.target();
-            if (!otherReceivers.isEmpty()) {
-                spawnParticle(world, otherReceivers, Particle.ELECTRIC_SPARK, o.x, o.y, o.z, 6, 0.12, 0.12, 0.12, 0.25, null, true, reservePriority);
+            int originSparks = ParticleRateScaler.scaleCount(6, percent, 1);
+            int targetSparks = ParticleRateScaler.scaleCount(8, percent, 1);
+            if (!otherReceivers.isEmpty() && originSparks > 0) {
+                spawnParticle(world, otherReceivers, Particle.ELECTRIC_SPARK, o.x, o.y, o.z, originSparks, 0.12, 0.12, 0.12, 0.25, null, true, reservePriority);
             }
-            spawnParticle(world, receivers, Particle.ELECTRIC_SPARK, t.x, t.y, t.z, 8, 0.16, 0.16, 0.16, 0.35, null, true, reservePriority);
+            if (targetSparks > 0) {
+                spawnParticle(world, receivers, Particle.ELECTRIC_SPARK, t.x, t.y, t.z, targetSparks, 0.16, 0.16, 0.16, 0.35, null, true, reservePriority);
+            }
         }
 
         if (includeTrails && config.enableTrailStreamers()
+                && percent >= 40
                 && guard.state() == PerformanceGuard.ThrottleState.NORMAL
                 && tree.primaryPath().size() >= 5) {
+            int trailStride = percent >= 80 ? 4 : 8;
             List<Vector3f> path = tree.primaryPath();
-            for (int i = 0; i < path.size() - 4; i += 4) {
+            for (int i = 0; i < path.size() - 4; i += trailStride) {
                 if (particlesThisTick >= currentTickBudget + extraAllowance) {
                     break;
                 }
@@ -617,10 +639,12 @@ public final class TeslaArcRenderer {
             double phase,
             boolean reservePriority
     ) {
-        if (receivers.isEmpty()) {
+        int percent = config.particleRatePercent();
+        if (percent <= 0 || receivers.isEmpty()) {
             return;
         }
-        int safePoints = Math.max(8, guard.state() == PerformanceGuard.ThrottleState.NORMAL ? points : points / 2);
+        int basePoints = guard.state() == PerformanceGuard.ThrottleState.NORMAL ? points : points / 2;
+        int safePoints = ParticleRateScaler.scaleCount(basePoints, percent, 4);
         double angleStep = (Math.PI * 2.0) / safePoints;
         for (int i = 0; i < safePoints; i++) {
             double angle = i * angleStep;
@@ -637,9 +661,14 @@ public final class TeslaArcRenderer {
                 spawnParticle(world, receivers, Particle.ELECTRIC_SPARK, center.x + cos * 0.25, center.y + 0.1, center.z + sin * 0.25, 0, cos, 0.18, sin, 0.45, null, false, reservePriority);
             }
         }
-        spawnParticle(world, receivers, Particle.SOUL_FIRE_FLAME, center.x, center.y + 0.1, center.z, 6, 0.28, 0.22, 0.28, 0.12, null, false, reservePriority);
-        spawnParticle(world, receivers, Particle.ENCHANTED_HIT, center.x, center.y + 0.1, center.z, 8, 0.35, 0.35, 0.35, 0.28, null, false, reservePriority);
-        spawnParticle(world, receivers, Particle.END_ROD, center.x, center.y + 0.15, center.z, 5, 0.25, 0.25, 0.25, 0.16, null, false, reservePriority);
+        int hitCount = ParticleRateScaler.scaleCount(8, percent, 1);
+        spawnParticle(world, receivers, Particle.ENCHANTED_HIT, center.x, center.y + 0.1, center.z, hitCount, 0.35, 0.35, 0.35, 0.28, null, false, reservePriority);
+        if (percent >= 25) {
+            int soulCount = ParticleRateScaler.scaleCount(6, percent, 1);
+            int rodCount = ParticleRateScaler.scaleCount(5, percent, 1);
+            spawnParticle(world, receivers, Particle.SOUL_FIRE_FLAME, center.x, center.y + 0.1, center.z, soulCount, 0.28, 0.22, 0.28, 0.12, null, false, reservePriority);
+            spawnParticle(world, receivers, Particle.END_ROD, center.x, center.y + 0.15, center.z, rodCount, 0.25, 0.25, 0.25, 0.16, null, false, reservePriority);
+        }
     }
 
     public void renderSonicPulseRing(
@@ -651,6 +680,10 @@ public final class TeslaArcRenderer {
             double phase,
             boolean withSonicBoom
     ) {
+        int percent = config.particleRatePercent();
+        if (percent <= 0) {
+            return;
+        }
         List<Player> receivers = collectReceivers(world, center.x, center.y, center.z);
         if (receivers.isEmpty()) {
             return;
@@ -659,7 +692,7 @@ public final class TeslaArcRenderer {
         Vector3f v = new Vector3f();
         ArcGeometry.buildOrthonormalBasis(axisUnit, u, v);
 
-        int count = config.displaySheathEnabled() ? 20 : 12;
+        int count = ParticleRateScaler.scaleCount(config.displaySheathEnabled() ? 20 : 12, percent, 4);
         for (int i = 0; i < count; i++) {
             double angle = (Math.PI * 2.0 * i) / count;
             float cos = (float) Math.cos(angle) * radius;
@@ -686,7 +719,8 @@ public final class TeslaArcRenderer {
      * 非遮挡式手持杖尖电晕：本人仅在右下角尖端看到极微弱静电星点，旁观者可见小电弧。
      */
     public void renderHandCorona(World world, Player holder, Vector3f tip, ArcTheme theme, int level, long tick) {
-        if (!guard.allowDecorativeEffects()) {
+        int percent = config.particleRatePercent();
+        if (percent <= 0 || !guard.allowDecorativeEffects()) {
             return;
         }
         List<Player> receivers = collectReceivers(world, tip.x, tip.y, tip.z);
@@ -696,21 +730,23 @@ public final class TeslaArcRenderer {
         double phase = (tick % 40) / 40.0;
         // 自己视角仅保留一颗细微的尖端星点
         spawnParticle(world, Collections.singletonList(holder), Particle.ELECTRIC_SPARK, tip.x, tip.y, tip.z, 1, 0.03, 0.03, 0.03, 0.01, null, false, false);
-        spawnParticle(world, Collections.singletonList(holder), Particle.DUST, tip.x, tip.y, tip.z, 1, 0.02, 0.02, 0.02, 0, getCoreDust(theme, 0.42f), false, false);
+        if (percent >= 50) {
+            spawnParticle(world, Collections.singletonList(holder), Particle.DUST, tip.x, tip.y, tip.z, 1, 0.02, 0.02, 0.02, 0, getCoreDust(theme, 0.42f), false, false);
 
-        // 旁观者视角保留微弧电晕
-        List<Player> others = excludePlayer(receivers, holder);
-        if (!others.isEmpty() && level >= 3 && particlesThisTick < currentTickBudget) {
-            spawnParticle(world, others, Particle.ELECTRIC_SPARK, tip.x, tip.y, tip.z, 2, 0.10, 0.10, 0.10, 0.04, null, false, false);
-            float r = 0.40f + random.nextFloat() * 0.40f;
-            Vector3f end = new Vector3f(tip).fma(r, randomUnitVector());
-            ArcTree mini = ArcGeometry.generateFractalArc(tip, end, new ArcParams(2, 0.95f, 0.10f, 0, 0f, 0f, 0.03f), random);
-            renderParticleLayers(world, others, null, mini, theme, 0.72f, phase, false, false);
+            // 旁观者视角保留微弧电晕
+            List<Player> others = excludePlayer(receivers, holder);
+            if (!others.isEmpty() && level >= 3 && particlesThisTick < currentTickBudget) {
+                spawnParticle(world, others, Particle.ELECTRIC_SPARK, tip.x, tip.y, tip.z, 2, 0.10, 0.10, 0.10, 0.04, null, false, false);
+                float r = 0.40f + random.nextFloat() * 0.40f;
+                Vector3f end = new Vector3f(tip).fma(r, randomUnitVector());
+                ArcTree mini = ArcGeometry.generateFractalArc(tip, end, new ArcParams(2, 0.95f, 0.10f, 0, 0f, 0f, 0.03f), random);
+                renderParticleLayers(world, others, null, mini, theme, 0.72f, phase, false, false);
+            }
         }
     }
 
     public void renderShockCrawl(LivingEntity entity, ArcTheme theme, double phase) {
-        if (!guard.allowDecorativeEffects()) {
+        if (config.particleRatePercent() <= 0 || !guard.allowDecorativeEffects()) {
             return;
         }
         World world = entity.getWorld();
@@ -782,12 +818,14 @@ public final class TeslaArcRenderer {
             boolean highPriority,
             boolean reservePriority
     ) {
-        if (receivers.isEmpty()) {
+        int percent = config.particleRatePercent();
+        if (percent <= 0 || receivers.isEmpty()) {
             return false;
         }
         int cost = Math.max(1, count);
-        int extraAllowance = reservePriority ? PYLON_RESERVED_BUDGET : 0;
-        int limit = (highPriority ? currentTickBudget + 64 : currentTickBudget) + extraAllowance;
+        int extraAllowance = reservePriority ? ParticleRateScaler.scaleBudget(PYLON_RESERVED_BUDGET, percent) : 0;
+        int highBonus = highPriority ? ParticleRateScaler.scaleBudget(64, percent) : 0;
+        int limit = currentTickBudget + highBonus + extraAllowance;
         if (particlesThisTick + cost > limit) {
             return false;
         }

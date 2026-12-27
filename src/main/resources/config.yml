@@ -5,6 +5,10 @@ performance:
   # 性能档位：eco（2h2g/1G推荐）、balanced（4h4g/2G+）、ultra（高配/单机）
   profile: eco
 
+  # 粒子特效率（百分比，0 ~ 200，可写 50 或 50%）：按比例调整粒子密度、余晖、装饰频率与每 tick 发包预算以节省带宽
+  # 0 = 关闭全部粒子（保留 3D 光束）| 30~50 = 小带宽 2h2g 推荐 | 100 = 标准全量 | 150~200 = 加浓
+  particle-rate-percent: 50
+
   # 以下参数填 -1 表示跟随 profile 预设；填写正数可手动覆盖
   view-distance: -1
   max-active-displays: -1

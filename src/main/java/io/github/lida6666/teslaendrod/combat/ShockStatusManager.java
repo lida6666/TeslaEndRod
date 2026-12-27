@@ -1,6 +1,8 @@
 package io.github.lida6666.teslaendrod.combat;
 
+import io.github.lida6666.teslaendrod.config.ParticleRateScaler;
 import io.github.lida6666.teslaendrod.config.PerformanceGuard;
+import io.github.lida6666.teslaendrod.config.PluginConfig;
 import io.github.lida6666.teslaendrod.model.ArcTheme;
 import io.github.lida6666.teslaendrod.visual.TeslaArcRenderer;
 import io.github.lida6666.teslaendrod.visual.TeslaSoundEngine;
@@ -20,7 +22,7 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * 管理触电生物身上的圣艾尔摩之火窜动电弧以及落点电离余烬效果（含硬上限、距离裁剪与节流）。
+ * 管理触电生物身上的圣艾尔摩之火窜动电弧以及落点电离余烬效果（含硬上限、距离裁剪、百分比节流）。
  */
 public final class ShockStatusManager {
 
@@ -49,13 +51,20 @@ public final class ShockStatusManager {
         }
     }
 
+    private final PluginConfig config;
     private final PerformanceGuard guard;
     private final TeslaArcRenderer renderer;
     private final TeslaSoundEngine soundEngine;
     private final Map<UUID, ShockState> shockedEntities = new HashMap<>();
     private final List<ScorchPoint> scorchPoints = new ArrayList<>();
 
-    public ShockStatusManager(PerformanceGuard guard, TeslaArcRenderer renderer, TeslaSoundEngine soundEngine) {
+    public ShockStatusManager(
+            PluginConfig config,
+            PerformanceGuard guard,
+            TeslaArcRenderer renderer,
+            TeslaSoundEngine soundEngine
+    ) {
+        this.config = config;
         this.guard = guard;
         this.renderer = renderer;
         this.soundEngine = soundEngine;
@@ -94,6 +103,10 @@ public final class ShockStatusManager {
     public void tick(long currentTick) {
         double phase = (currentTick % 40) / 40.0;
         boolean decorative = guard.allowDecorativeEffects();
+        int percent = config.particleRatePercent();
+        int crawlInterval = ParticleRateScaler.scaleInterval(3, percent);
+        int scorchInterval = ParticleRateScaler.scaleInterval(4, percent);
+        int scorchCount = ParticleRateScaler.scaleCount(2, percent, 1);
 
         Iterator<Map.Entry<UUID, ShockState>> entityIt = shockedEntities.entrySet().iterator();
         while (entityIt.hasNext()) {
@@ -105,7 +118,7 @@ public final class ShockStatusManager {
                 entityIt.remove();
                 continue;
             }
-            if (decorative && currentTick % 3 == 0) {
+            if (decorative && crawlInterval > 0 && currentTick % crawlInterval == 0) {
                 renderer.renderShockCrawl(living, state.theme, phase);
             }
             if (decorative && currentTick % 9 == 0) {
@@ -124,20 +137,20 @@ public final class ShockStatusManager {
                 scorchPoints.remove(last);
                 continue;
             }
-            if (!decorative) {
+            if (!decorative || scorchInterval <= 0 || scorchCount <= 0) {
                 continue;
             }
             World world = sp.location.getWorld();
             if (world == null) {
                 continue;
             }
-            if (currentTick % 4 == 0) {
+            if (currentTick % scorchInterval == 0) {
                 List<Player> receivers = renderer.collectReceivers(world, sp.location.getX(), sp.location.getY(), sp.location.getZ());
                 if (!receivers.isEmpty()) {
                     renderer.spawnParticle(
                             world, receivers, Particle.ELECTRIC_SPARK,
                             sp.location.getX(), sp.location.getY() + 0.08, sp.location.getZ(),
-                            2, 0.25, 0.12, 0.25, 0.08, null, false
+                            scorchCount, 0.25, 0.12, 0.25, 0.08, null, false
                     );
                 }
             }

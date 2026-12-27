@@ -3,6 +3,7 @@ package io.github.lida6666.teslaendrod.pylon;
 import io.github.lida6666.teslaendrod.combat.ConductiveBlockFinder;
 import io.github.lida6666.teslaendrod.combat.ShockStatusManager;
 import io.github.lida6666.teslaendrod.combat.TeslaDischargeEngine;
+import io.github.lida6666.teslaendrod.config.ParticleRateScaler;
 import io.github.lida6666.teslaendrod.config.PerformanceGuard;
 import io.github.lida6666.teslaendrod.config.PluginConfig;
 import io.github.lida6666.teslaendrod.keys.TeslaKeys;
@@ -325,12 +326,16 @@ public final class TeslaPylonManager {
             Vector3f tipVec = TeslaDischargeEngine.toVec3f(tip);
             ArcTheme theme = pylon.theme();
 
-            // 尖端轻微通电待机微光（每 10 tick 一次，清爽不遮挡）
-            if (hasViewer && allowAmbient && currentTick >= runtime.nextCoronaTick) {
-                runtime.nextCoronaTick = currentTick + CORONA_INTERVAL_TICKS;
+            // 尖端轻微通电待机微光（基础 10 tick 一次，随粒子特效率百分比缩放间隔）
+            int percent = config.particleRatePercent();
+            int coronaInterval = ParticleRateScaler.scaleInterval(CORONA_INTERVAL_TICKS, percent);
+            if (hasViewer && allowAmbient && coronaInterval > 0 && currentTick >= runtime.nextCoronaTick) {
+                runtime.nextCoronaTick = currentTick + coronaInterval;
                 List<Player> receivers = renderer.collectReceivers(world, tip.getX(), tip.getY(), tip.getZ());
                 renderer.spawnParticle(world, receivers, Particle.ELECTRIC_SPARK, tip.getX(), tip.getY(), tip.getZ(), 1, 0.08, 0.08, 0.08, 0.03, null, false, true);
-                renderer.spawnParticle(world, receivers, Particle.DUST, tip.getX(), tip.getY(), tip.getZ(), 1, 0.06, 0.06, 0.06, 0, new Particle.DustOptions(theme.sampleMidColor(phase), 0.65f), false, true);
+                if (percent >= 50) {
+                    renderer.spawnParticle(world, receivers, Particle.DUST, tip.getX(), tip.getY(), tip.getZ(), 1, 0.06, 0.06, 0.06, 0, new Particle.DustOptions(theme.sampleMidColor(phase), 0.65f), false, true);
+                }
             }
 
             // 可选：闲置时随机朝开放半球放电（默认 ambient-arc-interval-ticks = 0 关闭）
@@ -417,8 +422,11 @@ public final class TeslaPylonManager {
         soundEngine.playPylonStrike(tip);
 
         if (hasViewer) {
-            List<Player> tipReceivers = renderer.collectReceivers(world, tip.getX(), tip.getY(), tip.getZ());
-            renderer.spawnParticle(world, tipReceivers, Particle.ELECTRIC_SPARK, tip.getX(), tip.getY(), tip.getZ(), 5, 0.14, 0.14, 0.14, 0.18, null, false, true);
+            int tipSparks = ParticleRateScaler.scaleCount(5, config.particleRatePercent(), 1);
+            if (tipSparks > 0) {
+                List<Player> tipReceivers = renderer.collectReceivers(world, tip.getX(), tip.getY(), tip.getZ());
+                renderer.spawnParticle(world, tipReceivers, Particle.ELECTRIC_SPARK, tip.getX(), tip.getY(), tip.getZ(), tipSparks, 0.14, 0.14, 0.14, 0.18, null, false, true);
+            }
         }
 
         Player owner = pylon.ownerId() != null ? Bukkit.getPlayer(pylon.ownerId()) : null;

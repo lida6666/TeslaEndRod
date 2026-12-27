@@ -15,6 +15,7 @@ public final class PluginConfig {
     private double viewDistance;
     private int maxActiveDisplays;
     private int maxParticlesPerTick;
+    private int particleRatePercent;
     private int maxActiveArcs;
     private int maxPylonsTickedPerTick;
     private boolean tpsGuardEnabled;
@@ -98,6 +99,11 @@ public final class PluginConfig {
         int rawParticles = c.getInt("performance.max-particles-per-tick", -1);
         maxParticlesPerTick = rawParticles > 0 ? Math.clamp(rawParticles, 80, 12000) : profile.maxParticlesPerTick();
 
+        particleRatePercent = ParticleRateScaler.parsePercent(
+                c.get("performance.particle-rate-percent"),
+                ParticleRateScaler.DEFAULT_PERCENT
+        );
+
         int rawArcs = c.getInt("performance.max-active-arcs", -1);
         maxActiveArcs = rawArcs > 0 ? Math.clamp(rawArcs, 4, 256) : profile.maxActiveArcs();
 
@@ -177,6 +183,13 @@ public final class PluginConfig {
         reload();
     }
 
+    public void setParticleRatePercentAndSave(int percent) {
+        int clamped = ParticleRateScaler.clampPercent(percent);
+        plugin.getConfig().set("performance.particle-rate-percent", clamped);
+        plugin.saveConfig();
+        reload();
+    }
+
     public void setAutoAimEnabledAndSave(boolean enabled) {
         plugin.getConfig().set("arc.auto-aim.enabled", enabled);
         plugin.saveConfig();
@@ -193,6 +206,7 @@ public final class PluginConfig {
     public double viewDistance() { return viewDistance; }
     public int maxActiveDisplays() { return maxActiveDisplays; }
     public int maxParticlesPerTick() { return maxParticlesPerTick; }
+    public int particleRatePercent() { return particleRatePercent; }
     public int maxActiveArcs() { return maxActiveArcs; }
     public int maxPylonsTickedPerTick() { return maxPylonsTickedPerTick; }
     public boolean tpsGuardEnabled() { return tpsGuardEnabled; }

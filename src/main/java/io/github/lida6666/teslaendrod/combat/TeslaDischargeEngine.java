@@ -401,8 +401,11 @@ public final class TeslaDischargeEngine {
         List<Player> targetReceivers = renderer.collectReceivers(world, target.x, target.y, target.z);
         renderer.renderImpactBurst(world, targetReceivers, target, theme, 2.2f, 22, phase, false);
         renderer.renderImpactBurst(world, targetReceivers, target, theme, 4.4f, 26, phase + 0.25, false);
-        renderer.spawnParticle(world, targetReceivers, Particle.END_ROD, target.x, target.y + 0.3, target.z, 14, 0.65, 1.15, 0.65, 0.32, null, false, false);
-        renderer.spawnParticle(world, targetReceivers, Particle.SOUL_FIRE_FLAME, target.x, target.y + 0.2, target.z, 14, 0.8, 0.8, 0.8, 0.22, null, false, false);
+        int endBurst = io.github.lida6666.teslaendrod.config.ParticleRateScaler.scaleCount(14, config.particleRatePercent(), 1);
+        if (endBurst > 0) {
+            renderer.spawnParticle(world, targetReceivers, Particle.END_ROD, target.x, target.y + 0.3, target.z, endBurst, 0.65, 1.15, 0.65, 0.32, null, false, false);
+            renderer.spawnParticle(world, targetReceivers, Particle.SOUL_FIRE_FLAME, target.x, target.y + 0.2, target.z, endBurst, 0.8, 0.8, 0.8, 0.22, null, false, false);
+        }
         shockManager.addScorchPoint(targetLoc, 48, theme);
 
         double dmg = config.overchargeDamage() * attrs.damageMultiplier(config);
