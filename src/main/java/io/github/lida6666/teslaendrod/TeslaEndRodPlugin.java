@@ -13,6 +13,7 @@ import io.github.lida6666.teslaendrod.visual.DisplayEntityManager;
 import io.github.lida6666.teslaendrod.visual.TeslaArcRenderer;
 import io.github.lida6666.teslaendrod.visual.TeslaSoundEngine;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
+import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.EquipmentSlot;
@@ -29,6 +30,8 @@ import java.util.UUID;
  * TeslaEndRod 主插件类：协调 20-TPS 全局特效/战斗循环、指令注册与关服零残留清理。
  */
 public final class TeslaEndRodPlugin extends JavaPlugin {
+
+    private static final MiniMessage MM = MiniMessage.miniMessage();
 
     private PluginConfig pluginConfig;
     private TeslaRodFactory rodFactory;
@@ -51,7 +54,7 @@ public final class TeslaEndRodPlugin extends JavaPlugin {
         this.arcRenderer = new TeslaArcRenderer(pluginConfig, displayManager);
         this.shockStatusManager = new ShockStatusManager(arcRenderer, soundEngine);
         this.dischargeEngine = new TeslaDischargeEngine(this, pluginConfig, arcRenderer, soundEngine, shockStatusManager);
-        this.pylonManager = new TeslaPylonManager(pluginConfig, arcRenderer, soundEngine, dischargeEngine, shockStatusManager);
+        this.pylonManager = new TeslaPylonManager(this, pluginConfig, arcRenderer, soundEngine, dischargeEngine, shockStatusManager);
         this.rodListener = new TeslaRodListener(pluginConfig, rodFactory, dischargeEngine, arcRenderer, soundEngine);
 
         // 注册事件监听
@@ -120,6 +123,13 @@ public final class TeslaEndRodPlugin extends JavaPlugin {
             }
             TeslaRodAttributes attrs = rodFactory.readAttributes(item);
             dischargeEngine.tickContinuousStream(player, hand, attrs, tickCounter);
+            if (tickCounter % 10 == 0) {
+                player.sendActionBar(MM.deserialize(
+                        "<aqua>⚡ 持续电弧释放中</aqua> <white>[Lv." + attrs.level()
+                                + " | " + attrs.theme().displayName()
+                                + "]</white> <dark_gray>·</dark_gray> <gray>右键断开</gray>"
+                ));
+            }
         }
 
         // 2. 手持杖尖常驻电晕火花

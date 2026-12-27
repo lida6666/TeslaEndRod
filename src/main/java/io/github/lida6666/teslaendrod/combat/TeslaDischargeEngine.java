@@ -9,7 +9,6 @@ import io.github.lida6666.teslaendrod.model.TeslaRodAttributes;
 import io.github.lida6666.teslaendrod.visual.TeslaArcRenderer;
 import io.github.lida6666.teslaendrod.visual.TeslaSoundEngine;
 import org.bukkit.Bukkit;
-import org.bukkit.Color;
 import org.bukkit.FluidCollisionMode;
 import org.bukkit.GameMode;
 import org.bukkit.Location;

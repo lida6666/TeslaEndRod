@@ -72,6 +72,8 @@ pylon:
   attack-hostiles: true
   attack-damage: 4.5
   attack-interval-ticks: 10
+  # 避雷针电塔放电/激活时是否触发原版通电白光与红石脉冲（4 tick） / Pulse LightningRod powered state on zap
+  redstone-pulse-on-zap: true
 
 sound:
   # 是否启用分层音效 / Enable layered sound design

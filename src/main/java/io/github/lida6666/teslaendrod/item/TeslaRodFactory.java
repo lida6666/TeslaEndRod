@@ -25,7 +25,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 负责创建、识别和原位更新带 {@code teslaendrod:tesla_arc} 附魔与 PDC 属性的特斯拉电弧末地烛。
+ * 负责创建、识别和原位更新带 {@code teslaendrod:tesla_arc} 附魔与 PDC 属性的特斯拉避雷针（默认）与末地烛。
  */
 public final class TeslaRodFactory {
 
@@ -38,6 +38,46 @@ public final class TeslaRodFactory {
         this.config = config;
     }
 
+    public static boolean isLightningRod(@Nullable Material mat) {
+        if (mat == null) {
+            return false;
+        }
+        return switch (mat) {
+            case LIGHTNING_ROD,
+                 EXPOSED_LIGHTNING_ROD,
+                 WEATHERED_LIGHTNING_ROD,
+                 OXIDIZED_LIGHTNING_ROD,
+                 WAXED_LIGHTNING_ROD,
+                 WAXED_EXPOSED_LIGHTNING_ROD,
+                 WAXED_WEATHERED_LIGHTNING_ROD,
+                 WAXED_OXIDIZED_LIGHTNING_ROD -> true;
+            default -> false;
+        };
+    }
+
+    public static boolean isSupportedCarrier(@Nullable Material mat) {
+        return mat == Material.END_ROD || isLightningRod(mat);
+    }
+
+    public static @Nullable Material parseCarrier(@Nullable String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String normalized = raw.trim().toUpperCase(Locale.ROOT).replace('-', '_');
+        return switch (normalized) {
+            case "LIGHTNING_ROD" -> Material.LIGHTNING_ROD;
+            case "EXPOSED_LIGHTNING_ROD" -> Material.EXPOSED_LIGHTNING_ROD;
+            case "WEATHERED_LIGHTNING_ROD" -> Material.WEATHERED_LIGHTNING_ROD;
+            case "OXIDIZED_LIGHTNING_ROD" -> Material.OXIDIZED_LIGHTNING_ROD;
+            case "WAXED_LIGHTNING_ROD" -> Material.WAXED_LIGHTNING_ROD;
+            case "WAXED_EXPOSED_LIGHTNING_ROD" -> Material.WAXED_EXPOSED_LIGHTNING_ROD;
+            case "WAXED_WEATHERED_LIGHTNING_ROD" -> Material.WAXED_WEATHERED_LIGHTNING_ROD;
+            case "WAXED_OXIDIZED_LIGHTNING_ROD" -> Material.WAXED_OXIDIZED_LIGHTNING_ROD;
+            case "END_ROD" -> Material.END_ROD;
+            default -> null;
+        };
+    }
+
     public @Nullable Enchantment getTeslaEnchantment() {
         return RegistryAccess.registryAccess()
                 .getRegistry(RegistryKey.ENCHANTMENT)
@@ -45,13 +85,18 @@ public final class TeslaRodFactory {
     }
 
     public ItemStack createRod(int level, ArcMode mode, ArcTheme theme) {
-        ItemStack item = ItemStack.of(Material.END_ROD);
+        return createRod(Material.LIGHTNING_ROD, level, mode, theme);
+    }
+
+    public ItemStack createRod(Material carrier, int level, ArcMode mode, ArcTheme theme) {
+        Material safeCarrier = isSupportedCarrier(carrier) ? carrier : Material.LIGHTNING_ROD;
+        ItemStack item = ItemStack.of(safeCarrier);
         updateRod(item, new TeslaRodAttributes(level, mode, theme));
         return item;
     }
 
     public boolean isTeslaRod(@Nullable ItemStack item) {
-        if (item == null || item.getType() != Material.END_ROD) {
+        if (item == null || !isSupportedCarrier(item.getType())) {
             return false;
         }
         PersistentDataContainerView pdc = item.getPersistentDataContainer();
@@ -94,10 +139,14 @@ public final class TeslaRodFactory {
             pdc.set(TeslaKeys.ITEM_VOLTAGE_KV, PersistentDataType.INTEGER, attrs.voltageKv());
         });
 
+        boolean lightningRod = isLightningRod(item.getType());
+        String carrierTitle = lightningRod ? "⚡ 特斯拉电弧避雷针" : "⚡ 特斯拉电弧末地烛";
+        String placeHint = lightningRod ? "放置特斯拉避雷针电塔" : "放置特斯拉线圈电塔";
+
         ArcTheme theme = attrs.theme();
         Component customName = MM.deserialize(
                 "<bold><gradient:" + theme.gradientStartHex() + ":" + theme.gradientEndHex()
-                        + ">⚡ 特斯拉电弧末地烛</gradient></bold> <dark_gray>[</dark_gray><white>Lv."
+                        + ">" + carrierTitle + "</gradient></bold> <dark_gray>[</dark_gray><white>Lv."
                         + attrs.level() + "</white><dark_gray>]</dark_gray>"
         ).decoration(TextDecoration.ITALIC, false);
         item.setData(DataComponentTypes.CUSTOM_NAME, customName);
@@ -120,7 +169,7 @@ public final class TeslaRodFactory {
                 line("<yellow>▸ 左键</yellow> <gray>瞬发高压鞭击电弧</gray>"),
                 line("<yellow>▸ Shift + 左键</yellow> <gray>切换放电模式</gray>"),
                 line("<yellow>▸ Shift + 右键空气</yellow> <gray>切换视觉配色</gray>"),
-                line("<yellow>▸ Shift + 右键方块</yellow> <gray>放置特斯拉线圈电塔</gray>")
+                line("<yellow>▸ Shift + 右键方块</yellow> <gray>" + placeHint + "</gray>")
         );
         item.setData(DataComponentTypes.LORE, ItemLore.lore(lore));
     }

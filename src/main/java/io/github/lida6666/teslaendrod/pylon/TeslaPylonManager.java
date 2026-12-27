@@ -4,6 +4,7 @@ import io.github.lida6666.teslaendrod.combat.ConductiveBlockFinder;
 import io.github.lida6666.teslaendrod.combat.ShockStatusManager;
 import io.github.lida6666.teslaendrod.combat.TeslaDischargeEngine;
 import io.github.lida6666.teslaendrod.config.PluginConfig;
+import io.github.lida6666.teslaendrod.item.TeslaRodFactory;
 import io.github.lida6666.teslaendrod.keys.TeslaKeys;
 import io.github.lida6666.teslaendrod.math.ArcGeometry;
 import io.github.lida6666.teslaendrod.math.ArcGeometry.ArcParams;
@@ -16,16 +17,16 @@ import io.github.lida6666.teslaendrod.visual.TeslaSoundEngine;
 import org.bukkit.Bukkit;
 import org.bukkit.Chunk;
 import org.bukkit.Location;
-import org.bukkit.Material;
 import org.bukkit.Particle;
 import org.bukkit.World;
 import org.bukkit.block.Block;
-import org.bukkit.entity.Entity;
+import org.bukkit.block.data.type.LightningRod;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Monster;
 import org.bukkit.entity.Player;
 import org.bukkit.persistence.PersistentDataContainer;
 import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.plugin.java.JavaPlugin;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3f;
 
@@ -40,9 +41,10 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * 管理已放置的特斯拉线圈末地烛电塔：
+ * 管理已放置的特斯拉避雷针 / 末地烛电塔：
  * <ul>
  *     <li>基于区块 PDC 持久化，支持重启与区块重载自动恢复</li>
+ *     <li>支持全部 8 种铜质避雷针（含氧化/涂蜡）及末地烛，放电与激活时触发真实避雷针白光与红石脉冲</li>
  *     <li>双电塔间自动拉起“雅各布天梯”共振等离子电弧桥</li>
  *     <li>周期性向附近避雷针 / 金属块 / 空气释放狂暴电晕电弧</li>
  *     <li>自动索敌并发射高压雷击保护周边区域</li>
@@ -50,6 +52,7 @@ import java.util.UUID;
  */
 public final class TeslaPylonManager {
 
+    private final JavaPlugin plugin;
     private final PluginConfig config;
     private final TeslaArcRenderer renderer;
     private final TeslaSoundEngine soundEngine;
@@ -60,12 +63,14 @@ public final class TeslaPylonManager {
     private final Random random = new Random();
 
     public TeslaPylonManager(
+            JavaPlugin plugin,
             PluginConfig config,
             TeslaArcRenderer renderer,
             TeslaSoundEngine soundEngine,
             TeslaDischargeEngine dischargeEngine,
             ShockStatusManager shockManager
     ) {
+        this.plugin = plugin;
         this.config = config;
         this.renderer = renderer;
         this.soundEngine = soundEngine;
@@ -99,7 +104,7 @@ public final class TeslaPylonManager {
                 dirty = true;
                 continue;
             }
-            if (chunk.getWorld().getBlockAt(pylon.x(), pylon.y(), pylon.z()).getType() != Material.END_ROD) {
+            if (!TeslaRodFactory.isSupportedCarrier(chunk.getWorld().getBlockAt(pylon.x(), pylon.y(), pylon.z()).getType())) {
                 dirty = true;
                 continue;
             }
@@ -128,7 +133,8 @@ public final class TeslaPylonManager {
                 block.getZ(),
                 level,
                 theme,
-                ownerId
+                ownerId,
+                block.getType()
         );
         addInMemory(pylon);
         saveChunk(block.getChunk());
@@ -136,6 +142,7 @@ public final class TeslaPylonManager {
         Location tip = pylon.tipLocation(block.getWorld());
         soundEngine.playPylonActivate(tip);
         renderer.renderImpactBurst(block.getWorld(), TeslaDischargeEngine.toVec3f(tip), theme, 1.5f, 22, random.nextDouble());
+        pulseLightningRod(block);
     }
 
     public @Nullable TeslaPylon getPylon(Block block) {
@@ -173,7 +180,7 @@ public final class TeslaPylonManager {
                 continue;
             }
             Block block = world.getBlockAt(pylon.x(), pylon.y(), pylon.z());
-            if (block.getType() != Material.END_ROD) {
+            if (!TeslaRodFactory.isSupportedCarrier(block.getType())) {
                 if (stalePylons == null) {
                     stalePylons = new ArrayList<>();
                 }
@@ -236,6 +243,7 @@ public final class TeslaPylonManager {
             if (world == null) {
                 continue;
             }
+            Block pylonBlock = world.getBlockAt(pylon.x(), pylon.y(), pylon.z());
             Location tip = pylon.tipLocation(world);
             Vector3f tipVec = TeslaDischargeEngine.toVec3f(tip);
             ArcTheme theme = pylon.theme();
@@ -277,6 +285,10 @@ public final class TeslaPylonManager {
                         .limit(maxTargets)
                         .toList();
 
+                if (!hostiles.isEmpty()) {
+                    pulseLightningRod(pylonBlock);
+                }
+
                 for (int idx = 0; idx < hostiles.size(); idx++) {
                     LivingEntity target = hostiles.get(idx);
                     Vector3f targetPos = TeslaDischargeEngine.centerOf(target);
@@ -288,6 +300,36 @@ public final class TeslaPylonManager {
                 }
             }
         }
+    }
+
+    /**
+     * 若电塔载体是避雷针，放电时触发原版通电白光与 4 tick 红石脉冲。
+     */
+    private void pulseLightningRod(Block block) {
+        if (!config.pylonRedstonePulse()) {
+            return;
+        }
+        if (!(block.getBlockData() instanceof LightningRod rod)) {
+            return;
+        }
+        rod.setPowered(true);
+        block.setBlockData(rod, true);
+
+        final UUID worldId = block.getWorld().getUID();
+        final int bx = block.getX();
+        final int by = block.getY();
+        final int bz = block.getZ();
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            World w = Bukkit.getWorld(worldId);
+            if (w == null || !w.isChunkLoaded(bx >> 4, bz >> 4)) {
+                return;
+            }
+            Block current = w.getBlockAt(bx, by, bz);
+            if (current.getBlockData() instanceof LightningRod currentRod && currentRod.isPowered()) {
+                currentRod.setPowered(false);
+                current.setBlockData(currentRod, true);
+            }
+        }, 4L);
     }
 
     private void addInMemory(TeslaPylon pylon) {

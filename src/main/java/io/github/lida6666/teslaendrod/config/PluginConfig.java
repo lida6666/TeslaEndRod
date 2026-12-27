@@ -46,6 +46,7 @@ public final class PluginConfig {
     private boolean pylonAttackHostiles;
     private double pylonAttackDamage;
     private int pylonAttackIntervalTicks;
+    private boolean pylonRedstonePulse;
 
     private boolean soundEnabled;
     private double soundVolumeMultiplier;
@@ -96,6 +97,7 @@ public final class PluginConfig {
         pylonAttackHostiles = c.getBoolean("pylon.attack-hostiles", true);
         pylonAttackDamage = Math.max(0.0, c.getDouble("pylon.attack-damage", 4.5));
         pylonAttackIntervalTicks = Math.max(2, c.getInt("pylon.attack-interval-ticks", 10));
+        pylonRedstonePulse = c.getBoolean("pylon.redstone-pulse-on-zap", true);
 
         soundEnabled = c.getBoolean("sound.enabled", true);
         soundVolumeMultiplier = Math.clamp(c.getDouble("sound.volume-multiplier", 1.0), 0.0, 2.5);
@@ -137,6 +139,7 @@ public final class PluginConfig {
     public boolean pylonAttackHostiles() { return pylonAttackHostiles; }
     public double pylonAttackDamage() { return pylonAttackDamage; }
     public int pylonAttackIntervalTicks() { return pylonAttackIntervalTicks; }
+    public boolean pylonRedstonePulse() { return pylonRedstonePulse; }
 
     public boolean soundEnabled() { return soundEnabled; }
     public double soundVolumeMultiplier() { return soundVolumeMultiplier; }

@@ -58,8 +58,9 @@ public final class TeslaPylonListener implements Listener {
         }
         TeslaRodAttributes attrs = factory.readAttributes(handItem);
         pylonManager.registerPylon(event.getBlockPlaced(), attrs.level(), attrs.theme(), event.getPlayer().getUniqueId());
+        String pylonLabel = TeslaRodFactory.isLightningRod(event.getBlockPlaced().getType()) ? "特斯拉避雷针电塔" : "特斯拉线圈电塔";
         event.getPlayer().sendActionBar(MM.deserialize(
-                "<aqua>⚡ 已部署特斯拉线圈电塔 </aqua><white>[Lv." + attrs.level()
+                "<aqua>⚡ 已部署" + pylonLabel + " </aqua><white>[Lv." + attrs.level()
                         + "]</white> <dark_gray>|</dark_gray> <gradient:" + attrs.theme().gradientStartHex()
                         + ":" + attrs.theme().gradientEndHex() + ">" + attrs.theme().displayName() + "</gradient>"
         ));
@@ -76,7 +77,8 @@ public final class TeslaPylonListener implements Listener {
         if (event.getPlayer().getGameMode() != GameMode.CREATIVE) {
             dropRestoredRod(block, removed);
         }
-        event.getPlayer().sendActionBar(MM.deserialize("<gray>⚡ 特斯拉线圈电塔已回收</gray>"));
+        String pylonLabel = TeslaRodFactory.isLightningRod(removed.material()) ? "特斯拉避雷针电塔" : "特斯拉线圈电塔";
+        event.getPlayer().sendActionBar(MM.deserialize("<gray>⚡ " + pylonLabel + "已回收</gray>"));
     }
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
@@ -123,7 +125,7 @@ public final class TeslaPylonListener implements Listener {
     }
 
     private void dropRestoredRod(Block block, TeslaPylon pylon) {
-        ItemStack restored = factory.createRod(pylon.level(), ArcMode.CONTINUOUS, pylon.theme());
+        ItemStack restored = factory.createRod(pylon.material(), pylon.level(), ArcMode.CONTINUOUS, pylon.theme());
         Location dropLoc = block.getLocation().add(0.5, 0.5, 0.5);
         block.getWorld().dropItemNaturally(dropLoc, restored);
     }

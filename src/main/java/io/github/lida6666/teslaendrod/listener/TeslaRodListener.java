@@ -15,6 +15,8 @@ import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
 import org.bukkit.event.block.Action;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.PlayerDeathEvent;
 import org.bukkit.event.player.PlayerDropItemEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
@@ -30,11 +32,12 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * 处理手持特斯拉电弧末地烛的交互事件、持续放电开关、模式/配色切换及冷却控制。
+ * 处理手持特斯拉电弧避雷针 / 末地烛的交互事件、实体左键攻击触发、持续放电防抖开关、模式/配色切换及冷却控制。
  */
 public final class TeslaRodListener implements Listener {
 
     private static final MiniMessage MM = MiniMessage.miniMessage();
+    private static final int STREAM_TOGGLE_DEBOUNCE_TICKS = 6;
 
     private final PluginConfig config;
     private final TeslaRodFactory factory;
@@ -44,6 +47,7 @@ public final class TeslaRodListener implements Listener {
 
     private final Map<UUID, EquipmentSlot> streamingPlayers = new HashMap<>();
     private final Map<UUID, Long> cooldownUntilTick = new HashMap<>();
+    private final Map<UUID, Long> lastToggleTick = new HashMap<>();
     private long currentTick;
 
     public TeslaRodListener(
@@ -77,6 +81,7 @@ public final class TeslaRodListener implements Listener {
     public void clearAll() {
         streamingPlayers.clear();
         cooldownUntilTick.clear();
+        lastToggleTick.clear();
     }
 
     @EventHandler(priority = EventPriority.HIGH)
@@ -90,13 +95,13 @@ public final class TeslaRodListener implements Listener {
         if (!factory.isTeslaRod(item)) {
             return;
         }
-        // 主手持有特斯拉末地烛时，忽略副手事件防止双重触发
+        // 主手持有特斯拉武器时，忽略副手事件防止双重触发
         if (hand == EquipmentSlot.OFF_HAND && factory.isTeslaRod(player.getInventory().getItemInMainHand())) {
             return;
         }
         if (!player.hasPermission("teslaendrod.use")) {
             event.setCancelled(true);
-            player.sendActionBar(MM.deserialize("<red>你没有使用特斯拉电弧末地烛的权限</red>"));
+            player.sendActionBar(MM.deserialize("<red>你没有使用特斯拉电弧武器的权限</red>"));
             return;
         }
 
@@ -107,16 +112,7 @@ public final class TeslaRodListener implements Listener {
         // Shift + 左键：切换放电模式
         if (sneaking && (action == Action.LEFT_CLICK_AIR || action == Action.LEFT_CLICK_BLOCK)) {
             event.setCancelled(true);
-            ArcMode nextMode = attrs.mode().next();
-            if (nextMode != ArcMode.CONTINUOUS) {
-                stopStreaming(player);
-            }
-            factory.updateRod(item, attrs.withMode(nextMode));
-            soundEngine.playSwitchChime(player, 1.4f + nextMode.ordinal() * 0.15f);
-            player.sendActionBar(MM.deserialize(
-                    "<gray>⚡ 放电模式切换为: </gray><bold>" + nextMode.miniMessageTag()
-                            + "</bold> <dark_gray>|</dark_gray> <gray>" + nextMode.shortHint() + "</gray>"
-            ));
+            cycleMode(player, item, attrs);
             return;
         }
 
@@ -141,12 +137,12 @@ public final class TeslaRodListener implements Listener {
             return;
         }
 
-        // Shift + 右键方块：允许放置为特斯拉线圈电塔
+        // Shift + 右键方块：允许放置为特斯拉避雷针 / 线圈电塔
         if (sneaking && action == Action.RIGHT_CLICK_BLOCK) {
             stopStreaming(player);
             if (!config.pylonEnabled() || !player.hasPermission("teslaendrod.place")) {
                 event.setCancelled(true);
-                player.sendActionBar(MM.deserialize("<red>当前无法放置特斯拉线圈电塔</red>"));
+                player.sendActionBar(MM.deserialize("<red>当前无法放置特斯拉电塔</red>"));
             }
             return;
         }
@@ -184,8 +180,55 @@ public final class TeslaRodListener implements Listener {
         }
     }
 
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onEntityDamageByEntity(EntityDamageByEntityEvent event) {
+        if (event.getCause() != EntityDamageEvent.DamageCause.ENTITY_ATTACK) {
+            return;
+        }
+        if (!(event.getDamager() instanceof Player player)) {
+            return;
+        }
+        ItemStack held = player.getInventory().getItemInMainHand();
+        if (!factory.isTeslaRod(held)) {
+            return;
+        }
+        if (!player.hasPermission("teslaendrod.use")) {
+            event.setCancelled(true);
+            player.sendActionBar(MM.deserialize("<red>你没有使用特斯拉电弧武器的权限</red>"));
+            return;
+        }
+        TeslaRodAttributes attrs = factory.readAttributes(held);
+        if (player.isSneaking()) {
+            event.setCancelled(true);
+            cycleMode(player, held, attrs);
+            return;
+        }
+        if (tryConsumeCooldown(player, config.cooldownSnap(), "瞬发鞭击")) {
+            dischargeEngine.fireQuickSnap(player, EquipmentSlot.HAND, attrs);
+        }
+    }
+
+    private void cycleMode(Player player, ItemStack item, TeslaRodAttributes attrs) {
+        ArcMode nextMode = attrs.mode().next();
+        if (nextMode != ArcMode.CONTINUOUS) {
+            stopStreaming(player);
+        }
+        factory.updateRod(item, attrs.withMode(nextMode));
+        soundEngine.playSwitchChime(player, 1.4f + nextMode.ordinal() * 0.15f);
+        player.sendActionBar(MM.deserialize(
+                "<gray>⚡ 放电模式切换为: </gray><bold>" + nextMode.miniMessageTag()
+                        + "</bold> <dark_gray>|</dark_gray> <gray>" + nextMode.shortHint() + "</gray>"
+        ));
+    }
+
     private void toggleStream(Player player, EquipmentSlot hand, TeslaRodAttributes attrs) {
         UUID id = player.getUniqueId();
+        long last = lastToggleTick.getOrDefault(id, -100L);
+        if ((currentTick - last) < STREAM_TOGGLE_DEBOUNCE_TICKS) {
+            return;
+        }
+        lastToggleTick.put(id, currentTick);
+
         if (streamingPlayers.containsKey(id)) {
             stopStreaming(player);
             soundEngine.playSwitchChime(player, 0.9f);
@@ -243,6 +286,7 @@ public final class TeslaRodListener implements Listener {
     public void onQuit(PlayerQuitEvent event) {
         stopStreaming(event.getPlayer());
         cooldownUntilTick.remove(event.getPlayer().getUniqueId());
+        lastToggleTick.remove(event.getPlayer().getUniqueId());
     }
 
     @EventHandler

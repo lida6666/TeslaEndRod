@@ -391,7 +391,7 @@ public final class TeslaArcRenderer {
         for (int i = 0; i < 10; i++) {
             Vector3f dir = randomUnitVector().mul(radius + 0.9f);
             spawnParticle(world, Particle.ENCHANT, center.x, center.y, center.z, 0, dir.x, dir.y, dir.z, 0.85, null);
-            spawnParticle(world, Particle.REVERSE_PORTAL, center.x, center.y, center.z, 0, dir.x * 0.8, dir.y * 0.8, dir.z * 0.8, 0.45, null);
+            spawnParticle(world, Particle.PORTAL, center.x, center.y, center.z, 0, dir.x * 0.8, dir.y * 0.8, dir.z * 0.8, 0.85, null);
         }
         spawnParticle(world, Particle.ELECTRIC_SPARK, center.x, center.y, center.z, 8, 0.25, 0.25, 0.25, 0.15, null);
 
