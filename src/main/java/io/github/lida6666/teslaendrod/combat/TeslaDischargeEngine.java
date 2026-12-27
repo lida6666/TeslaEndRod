@@ -18,9 +18,9 @@ import org.bukkit.damage.DamageSource;
 import org.bukkit.damage.DamageType;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Display;
+import org.bukkit.entity.Enemy;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
-import org.bukkit.entity.Monster;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Tameable;
 import org.bukkit.inventory.EquipmentSlot;
@@ -535,7 +535,7 @@ public final class TeslaDischargeEngine {
             if (targetPlayer.getGameMode() == GameMode.CREATIVE || targetPlayer.getGameMode() == GameMode.SPECTATOR) {
                 return false;
             }
-            if (caster != null && !config.damagePvp()) {
+            if (!config.damagePvp()) {
                 return false;
             }
         }
@@ -599,7 +599,7 @@ public final class TeslaDischargeEngine {
                 continue;
             }
             Vector3f pos = centerOf(living);
-            boolean isHostile = living instanceof Monster;
+            boolean isHostile = living instanceof Enemy;
             boolean isSticky = stickyId != null && stickyId.equals(living.getUniqueId());
             double score = ArcGeometry.scoreCrosshairTarget(
                     eyeVec, unitDir, pos, maxRange, coneDeg, minRadius,

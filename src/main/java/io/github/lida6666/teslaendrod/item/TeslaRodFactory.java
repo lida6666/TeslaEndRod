@@ -141,7 +141,7 @@ public final class TeslaRodFactory {
 
         boolean lightningRod = isLightningRod(item.getType());
         String carrierTitle = lightningRod ? "⚡ 特斯拉电弧避雷针" : "⚡ 特斯拉电弧末地烛";
-        String placeHint = lightningRod ? "放置特斯拉避雷针电塔" : "放置特斯拉线圈电塔";
+        String placeHint = lightningRod ? "放置防御避雷针 (每秒攻击范围内敌人)" : "放置防御电塔 (每秒攻击范围内敌人)";
 
         ArcTheme theme = attrs.theme();
         Component customName = MM.deserialize(

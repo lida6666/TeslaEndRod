@@ -71,9 +71,12 @@ public final class PluginConfig {
     private int pylonBridgeIntervalTicks;
     private double pylonBridgeRange;
     private double pylonAttackRange;
+    private double pylonRangePerLevel;
     private boolean pylonAttackHostiles;
     private double pylonAttackDamage;
     private int pylonAttackIntervalTicks;
+    private int pylonMaxTargetsPerPulse;
+    private boolean pylonRequireLineOfSight;
     private boolean pylonRedstonePulse;
 
     private boolean soundEnabled;
@@ -162,15 +165,18 @@ public final class PluginConfig {
         cooldownOverchargeBeam = Math.max(0, c.getInt("cooldown-ticks.overcharge-beam", 55));
 
         pylonEnabled = c.getBoolean("pylon.enabled", true);
-        int rawAmbient = c.getInt("pylon.ambient-arc-interval-ticks", -1);
-        pylonAmbientArcIntervalTicks = rawAmbient > 0 ? Math.max(1, rawAmbient) : profile.pylonAmbientIntervalTicks();
+        int rawAmbient = c.getInt("pylon.ambient-arc-interval-ticks", 0);
+        pylonAmbientArcIntervalTicks = rawAmbient < 0 ? profile.pylonAmbientIntervalTicks() : rawAmbient;
         pylonBridgeIntervalTicks = profile.pylonBridgeIntervalTicks();
-        pylonBridgeRange = Math.max(0.0, c.getDouble("pylon.bridge-range", 18.0));
+        pylonBridgeRange = Math.max(0.0, c.getDouble("pylon.bridge-range", 0.0));
         pylonAttackRange = Math.max(2.0, c.getDouble("pylon.attack-range", 14.0));
+        pylonRangePerLevel = Math.max(0.0, c.getDouble("pylon.range-per-level", 1.0));
         pylonAttackHostiles = c.getBoolean("pylon.attack-hostiles", true);
-        pylonAttackDamage = Math.max(0.0, c.getDouble("pylon.attack-damage", 4.5));
-        int rawAttackInterval = c.getInt("pylon.attack-interval-ticks", -1);
+        pylonAttackDamage = Math.max(0.0, c.getDouble("pylon.attack-damage", 6.0));
+        int rawAttackInterval = c.getInt("pylon.attack-interval-ticks", 20);
         pylonAttackIntervalTicks = rawAttackInterval > 0 ? Math.max(2, rawAttackInterval) : profile.pylonAttackIntervalTicks();
+        pylonMaxTargetsPerPulse = Math.max(0, c.getInt("pylon.max-targets-per-pulse", 16));
+        pylonRequireLineOfSight = c.getBoolean("pylon.require-line-of-sight", true);
         pylonRedstonePulse = c.getBoolean("pylon.redstone-pulse-on-zap", true);
 
         soundEnabled = c.getBoolean("sound.enabled", true);
@@ -255,9 +261,12 @@ public final class PluginConfig {
     public int pylonBridgeIntervalTicks() { return pylonBridgeIntervalTicks; }
     public double pylonBridgeRange() { return pylonBridgeRange; }
     public double pylonAttackRange() { return pylonAttackRange; }
+    public double pylonRangePerLevel() { return pylonRangePerLevel; }
     public boolean pylonAttackHostiles() { return pylonAttackHostiles; }
     public double pylonAttackDamage() { return pylonAttackDamage; }
     public int pylonAttackIntervalTicks() { return pylonAttackIntervalTicks; }
+    public int pylonMaxTargetsPerPulse() { return pylonMaxTargetsPerPulse; }
+    public boolean pylonRequireLineOfSight() { return pylonRequireLineOfSight; }
     public boolean pylonRedstonePulse() { return pylonRedstonePulse; }
 
     public boolean soundEnabled() { return soundEnabled; }

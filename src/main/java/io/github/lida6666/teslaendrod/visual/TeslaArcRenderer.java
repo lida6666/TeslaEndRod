@@ -38,7 +38,7 @@ import java.util.UUID;
 public final class TeslaArcRenderer {
 
     private static final float[] DUST_SIZE_BUCKETS = {0.42f, 0.65f, 0.92f, 1.28f};
-    private static final int PYLON_RESERVED_BUDGET = 140;
+    private static final int PYLON_RESERVED_BUDGET = 260;
 
     private static final class ActiveArc {
         final World world;
@@ -283,7 +283,21 @@ public final class TeslaArcRenderer {
             boolean allowTargetFlash,
             double phaseOffset
     ) {
-        spawnVolumetricArc(world, tree, theme, baseThickness, lifeTicks, true, withImpactBurst, phaseOffset, 0.14f, 0.08f, null, allowTargetFlash, true);
+        spawnPylonArc(world, tree, theme, baseThickness, lifeTicks, true, withImpactBurst, allowTargetFlash, phaseOffset);
+    }
+
+    public void spawnPylonArc(
+            World world,
+            ArcTree tree,
+            ArcTheme theme,
+            float baseThickness,
+            int lifeTicks,
+            boolean withBlockDisplays,
+            boolean withImpactBurst,
+            boolean allowTargetFlash,
+            double phaseOffset
+    ) {
+        spawnVolumetricArc(world, tree, theme, baseThickness, lifeTicks, withBlockDisplays, withImpactBurst, phaseOffset, 0.14f, 0.08f, null, allowTargetFlash, true);
     }
 
     public void spawnVolumetricArc(

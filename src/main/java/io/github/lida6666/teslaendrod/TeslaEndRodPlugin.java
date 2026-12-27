@@ -62,7 +62,7 @@ public final class TeslaEndRodPlugin extends JavaPlugin {
 
         PluginManager pm = getServer().getPluginManager();
         pm.registerEvents(rodListener, this);
-        pm.registerEvents(new TeslaPylonListener(rodFactory, pylonManager), this);
+        pm.registerEvents(new TeslaPylonListener(pluginConfig, rodFactory, pylonManager), this);
 
         TeslaCommand command = new TeslaCommand(
                 pluginConfig,

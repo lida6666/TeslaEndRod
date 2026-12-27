@@ -64,6 +64,11 @@ public final class TeslaSoundEngine {
         play(loc, Sound.BLOCK_COPPER_BULB_TURN_ON, 0.70f, 1.4f);
     }
 
+    public void playPylonStrike(Location loc) {
+        play(loc, Sound.ENTITY_LIGHTNING_BOLT_IMPACT, 0.35f, 1.92f);
+        play(loc, Sound.BLOCK_COPPER_BULB_TURN_ON, 0.45f, 1.80f);
+    }
+
     public void playPylonHum(Location loc) {
         play(loc, Sound.ENTITY_BREEZE_SHOOT, 0.12f, 2.0f);
         play(loc, Sound.BLOCK_AMETHYST_BLOCK_CHIME, 0.14f, 1.9f);

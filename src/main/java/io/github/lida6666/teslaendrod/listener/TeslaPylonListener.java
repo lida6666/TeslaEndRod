@@ -1,8 +1,10 @@
 package io.github.lida6666.teslaendrod.listener;
 
+import io.github.lida6666.teslaendrod.config.PluginConfig;
 import io.github.lida6666.teslaendrod.item.TeslaRodFactory;
 import io.github.lida6666.teslaendrod.model.ArcMode;
 import io.github.lida6666.teslaendrod.model.TeslaRodAttributes;
+import io.github.lida6666.teslaendrod.pylon.PylonTargetingMath;
 import io.github.lida6666.teslaendrod.pylon.TeslaPylon;
 import io.github.lida6666.teslaendrod.pylon.TeslaPylonManager;
 import net.kyori.adventure.text.minimessage.MiniMessage;
@@ -24,18 +26,21 @@ import org.bukkit.inventory.ItemStack;
 
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 
 /**
- * 监听特斯拉线圈末地烛电塔的放置、破坏、爆炸、活塞保护与区块加载/卸载事件。
+ * 监听特斯拉防御避雷针 / 末地烛电塔的放置、破坏、爆炸、活塞保护与区块加载/卸载事件。
  */
 public final class TeslaPylonListener implements Listener {
 
     private static final MiniMessage MM = MiniMessage.miniMessage();
 
+    private final PluginConfig config;
     private final TeslaRodFactory factory;
     private final TeslaPylonManager pylonManager;
 
-    public TeslaPylonListener(TeslaRodFactory factory, TeslaPylonManager pylonManager) {
+    public TeslaPylonListener(PluginConfig config, TeslaRodFactory factory, TeslaPylonManager pylonManager) {
+        this.config = config;
         this.factory = factory;
         this.pylonManager = pylonManager;
     }
@@ -58,11 +63,13 @@ public final class TeslaPylonListener implements Listener {
         }
         TeslaRodAttributes attrs = factory.readAttributes(handItem);
         pylonManager.registerPylon(event.getBlockPlaced(), attrs.level(), attrs.theme(), event.getPlayer().getUniqueId());
-        String pylonLabel = TeslaRodFactory.isLightningRod(event.getBlockPlaced().getType()) ? "特斯拉避雷针电塔" : "特斯拉线圈电塔";
+        String pylonLabel = TeslaRodFactory.isLightningRod(event.getBlockPlaced().getType()) ? "特斯拉防御避雷针" : "特斯拉防御电塔";
+        double range = PylonTargetingMath.effectiveRange(config.pylonAttackRange(), config.pylonRangePerLevel(), attrs.level());
+        String rangeStr = String.format(Locale.US, "%.0f", range);
+        String secStr = String.format(Locale.US, "%.1f", config.pylonAttackIntervalTicks() / 20.0);
         event.getPlayer().sendActionBar(MM.deserialize(
                 "<aqua>⚡ 已部署" + pylonLabel + " </aqua><white>[Lv." + attrs.level()
-                        + "]</white> <dark_gray>|</dark_gray> <gradient:" + attrs.theme().gradientStartHex()
-                        + ":" + attrs.theme().gradientEndHex() + ">" + attrs.theme().displayName() + "</gradient>"
+                        + "]</white> <dark_gray>|</dark_gray> <gray>" + rangeStr + "格内每" + secStr + "秒自动攻击敌人</gray>"
         ));
     }
 

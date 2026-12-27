@@ -37,5 +37,10 @@ class PerformanceGuardTest {
         assertTrue(PerformanceProfile.BALANCED.maxActiveDisplays() < PerformanceProfile.ULTRA.maxActiveDisplays());
         assertTrue(PerformanceProfile.ECO.maxParticlesPerTick() < PerformanceProfile.BALANCED.maxParticlesPerTick());
         assertTrue(PerformanceProfile.BALANCED.maxParticlesPerTick() < PerformanceProfile.ULTRA.maxParticlesPerTick());
+
+        for (PerformanceProfile profile : PerformanceProfile.values()) {
+            assertEquals(20, profile.pylonAttackIntervalTicks(), profile.id() + " should pulse every 20 ticks (1s)");
+            assertEquals(0, profile.pylonAmbientIntervalTicks(), profile.id() + " should disable ambient arcs by default");
+        }
     }
 }

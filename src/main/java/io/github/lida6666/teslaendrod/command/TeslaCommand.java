@@ -343,7 +343,9 @@ public final class TeslaCommand {
                     sender.sendMessage(MM.deserialize("<gray>粒子: <white>" + renderer.lastTickParticleCount() + "/" + renderer.currentTickBudget()
                             + "</white> <dark_gray>|</dark_gray> Display: <white>" + displayManager.activeCount() + "/" + config.maxActiveDisplays()
                             + "</white> <dark_gray>|</dark_gray> 余晖: <white>" + renderer.activeArcCount() + "/" + config.maxActiveArcs()
-                            + "</white> <dark_gray>|</dark_gray> 电塔: <white>" + pylonManager.pylonCount() + "</white>"));
+                            + "</white> <dark_gray>|</dark_gray> 电塔: <white>" + pylonManager.pylonCount()
+                            + " (每" + String.format(Locale.US, "%.1fs", config.pylonAttackIntervalTicks() / 20.0)
+                            + "攻击 / " + String.format(Locale.US, "%.0f格", config.pylonAttackRange()) + ")</white>"));
                     if (sender instanceof Player player) {
                         ItemStack held = player.getInventory().getItemInMainHand();
                         if (factory.isTeslaRod(held)) {
