@@ -20,6 +20,7 @@ import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Display;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Monster;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Tameable;
 import org.bukkit.inventory.EquipmentSlot;
@@ -43,7 +44,7 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * 负责计算发射尖端、索敌与导电吸附、连锁传导及全部 5 种放电模式（含 AABB 查询与档位节流优化）。
+ * 负责发射尖端计算、准星锥形自动索敌（带黏性锁定与视线遮挡校验）、连锁传导及全部 5 种放电模式。
  */
 public final class TeslaDischargeEngine {
 
@@ -61,6 +62,7 @@ public final class TeslaDischargeEngine {
     private final TeslaSoundEngine soundEngine;
     private final ShockStatusManager shockManager;
     private final Map<UUID, StreamState> streamStates = new HashMap<>();
+    private final Map<UUID, UUID> lockedTargetIds = new HashMap<>();
     private final Random random = new Random();
 
     public TeslaDischargeEngine(
@@ -79,12 +81,30 @@ public final class TeslaDischargeEngine {
 
     public void clearStreamState(UUID playerId) {
         streamStates.remove(playerId);
+        lockedTargetIds.remove(playerId);
     }
 
     public void clearAll() {
         streamStates.clear();
+        lockedTargetIds.clear();
     }
 
+    public @Nullable LivingEntity getLockedTarget(Player player) {
+        UUID id = lockedTargetIds.get(player.getUniqueId());
+        if (id == null) {
+            return null;
+        }
+        Entity entity = Bukkit.getEntity(id);
+        if (entity instanceof LivingEntity living && living.isValid() && !living.isDead()) {
+            return living;
+        }
+        lockedTargetIds.remove(player.getUniqueId());
+        return null;
+    }
+
+    /**
+     * 使用真实正交相机基向量（forward, right, camUp）将发射点偏移至右下角手部位置，避免遮挡准星中心。
+     */
     public Vector3f computeHandTip(Player player, EquipmentSlot hand) {
         Location eye = player.getEyeLocation();
         Vector forward = eye.getDirection().normalize();
@@ -95,13 +115,14 @@ public final class TeslaDischargeEngine {
         } else {
             right.normalize();
         }
+        Vector camUp = right.clone().crossProduct(forward).normalize();
         boolean isRightSide = (hand == EquipmentSlot.HAND) == (player.getMainHand() == MainHand.RIGHT);
         double sideSign = isRightSide ? 1.0 : -1.0;
 
         Location tip = eye.clone()
-                .add(forward.multiply(0.95))
-                .add(right.multiply(0.40 * sideSign))
-                .add(0, -0.22, 0);
+                .add(forward.multiply(1.15))
+                .add(right.multiply(0.52 * sideSign))
+                .add(camUp.multiply(-0.36));
         return toVec3f(tip);
     }
 
@@ -126,6 +147,8 @@ public final class TeslaDischargeEngine {
                 || (tick - state.lastRegenTick) >= Math.max(2, interval)
                 || state.lastTree.target().distanceSquared(target) > 1.0f;
 
+        boolean impactBurst = (tick % 4 == 0) && origin.distanceSquared(target) >= 25.0f;
+
         if (regen) {
             ArcParams mainParams = ArcParams.stream()
                     .withBranchDensity(config.branchDensity())
@@ -134,17 +157,17 @@ public final class TeslaDischargeEngine {
             state.lastTree = mainTree;
             state.lastRegenTick = tick;
 
-            renderer.spawnVolumetricArc(world, mainTree, theme, mainParams.baseThickness(), 3, true, true, phase, 0.16f, 0.08f);
+            renderer.spawnVolumetricArc(world, mainTree, theme, mainParams.baseThickness(), 3, true, impactBurst, phase, 0.14f, 0.04f, player, false, false);
 
             int filamentCount = config.displaySheathEnabled() ? 2 : 1;
-            ArcParams filamentParams = new ArcParams(3, 0.92f, 0.52f, 1, 0.25f, 0.0f, 0.042f);
+            ArcParams filamentParams = new ArcParams(3, 0.85f, 0.16f, 1, 0.22f, 0.0f, 0.036f);
             for (int f = 0; f < filamentCount; f++) {
                 ArcTree filament = ArcGeometry.generateFractalArc(origin, target, filamentParams, random);
-                renderer.spawnVolumetricArc(world, filament, theme, filamentParams.baseThickness(), 2, false, false, phase + (f + 1) * 0.22);
+                renderer.spawnVolumetricArc(world, filament, theme, filamentParams.baseThickness(), 2, false, false, phase + (f + 1) * 0.22, 0.12f, 0.03f, player, false, false);
             }
         } else {
-            state.lastTree = ArcGeometry.perturbArc(state.lastTree, 0.16f, 0.06f, random);
-            renderer.spawnVolumetricArc(world, state.lastTree, theme, 0.065f, 2, false, false, phase);
+            state.lastTree = ArcGeometry.perturbArc(state.lastTree, 0.14f, 0.03f, random);
+            renderer.spawnVolumetricArc(world, state.lastTree, theme, 0.048f, 2, false, false, phase, 0.12f, 0.03f, player, false, false);
         }
 
         if (tick % 4 == 0) {
@@ -166,7 +189,7 @@ public final class TeslaDischargeEngine {
                     LivingEntity next = chain.get(i);
                     Vector3f nextPos = centerOf(next);
                     ArcTree chainTree = ArcGeometry.generateFractalArc(prev, nextPos, chainParams, random);
-                    renderer.spawnVolumetricArc(world, chainTree, theme, 0.052f, 3, i == 0, true, phase + i * 0.18);
+                    renderer.spawnVolumetricArc(world, chainTree, theme, 0.052f, 3, i == 0, true, phase + i * 0.18, 0.14f, 0.06f, player, false, false);
                     applyArcDamage(next, player, toLoc(world, prev), dmg * 0.75, 2);
                     shockManager.applyShock(next, 18, theme);
                     prev = nextPos;
@@ -189,11 +212,11 @@ public final class TeslaDischargeEngine {
                 .withBranchDensity(config.branchDensity() * 1.1)
                 .withSubdivisionCap(subCap);
         ArcTree main = ArcGeometry.generateFractalArc(origin, aim.endPos(), params, random);
-        renderer.spawnVolumetricArc(world, main, theme, params.baseThickness(), 4, true, true, phase);
+        renderer.spawnVolumetricArc(world, main, theme, params.baseThickness(), 4, true, true, phase, 0.14f, 0.06f, player, true, false);
 
-        ArcParams auxParams = new ArcParams(3, 1.05f, 0.45f, 1, 0.30f, 0.20f, 0.048f);
+        ArcParams auxParams = new ArcParams(3, 1.05f, 0.35f, 1, 0.30f, 0.20f, 0.044f);
         ArcTree aux = ArcGeometry.generateFractalArc(origin, aim.endPos(), auxParams, random);
-        renderer.spawnVolumetricArc(world, aux, theme, 0.048f, 3, false, false, phase + 0.18);
+        renderer.spawnVolumetricArc(world, aux, theme, 0.044f, 3, false, false, phase + 0.18, 0.12f, 0.05f, player, false, false);
 
         Location impactLoc = toLoc(world, aim.endPos());
         shockManager.addScorchPoint(impactLoc, 28, theme);
@@ -214,7 +237,7 @@ public final class TeslaDischargeEngine {
                 LivingEntity next = chain.get(i);
                 Vector3f np = centerOf(next);
                 ArcTree jump = ArcGeometry.generateFractalArc(prev, np, chainParams, random);
-                renderer.spawnVolumetricArc(world, jump, theme, 0.06f, 4, true, true, phase + 0.15 * (i + 1));
+                renderer.spawnVolumetricArc(world, jump, theme, 0.06f, 4, true, true, phase + 0.15 * (i + 1), 0.14f, 0.06f, player, true, false);
                 applyArcDamage(next, player, toLoc(world, prev), dmg * 0.72, -1);
                 shockManager.applyShock(next, 24, theme);
                 soundEngine.playChainZap(toLoc(world, np), i);
@@ -238,12 +261,12 @@ public final class TeslaDischargeEngine {
         for (int i = 0; i < braidedCount; i++) {
             float jitter = 0.65f + i * 0.25f;
             ArcParams p = new ArcParams(
-                    braided.subdivisions(), jitter, 0.25f + i * 0.35f,
+                    braided.subdivisions(), jitter, 0.20f + i * 0.25f,
                     braided.primaryBranchCount(), braided.branchChance(), braided.subBranchChance(),
-                    i == 0 ? 0.11f : 0.068f
+                    i == 0 ? 0.10f : 0.062f
             );
             ArcTree bolt = ArcGeometry.generateFractalArc(origin, aim.endPos(), p, random);
-            renderer.spawnVolumetricArc(world, bolt, theme, p.baseThickness(), 5, i == 0 || config.displayOnForks(), i == 0, basePhase + i * 0.16);
+            renderer.spawnVolumetricArc(world, bolt, theme, p.baseThickness(), 5, i == 0 || config.displayOnForks(), i == 0, basePhase + i * 0.16, 0.14f, 0.06f, player, i == 0, false);
         }
 
         Location impactLoc = toLoc(world, aim.endPos());
@@ -291,13 +314,13 @@ public final class TeslaDischargeEngine {
                 Vector3f currPos = centerOf(target);
                 double p = basePhase + (hopIndex + 1) * 0.12;
                 ArcTree jump = ArcGeometry.generateFractalArc(prevAnchor, currPos, jumpParams, random);
-                renderer.spawnVolumetricArc(w, jump, theme, 0.08f, 5, true, true, p);
+                renderer.spawnVolumetricArc(w, jump, theme, 0.08f, 5, true, true, p, 0.14f, 0.06f, caster, true, false);
 
                 if (config.conductiveBlockSnapRadius() > 0.0) {
                     Location metal = ConductiveBlockFinder.findNearestConductiveBlock(target.getLocation(), Math.min(4.5, config.conductiveBlockSnapRadius()), null);
                     if (metal != null) {
                         ArcTree groundArc = ArcGeometry.generateFractalArc(currPos, toVec3f(metal), ArcParams.corona(), random);
-                        renderer.spawnVolumetricArc(w, groundArc, theme, 0.05f, 3, false, false, p + 0.1);
+                        renderer.spawnVolumetricArc(w, groundArc, theme, 0.05f, 3, false, false, p + 0.1, 0.10f, 0.04f, caster, false, false);
                     }
                 }
 
@@ -316,7 +339,7 @@ public final class TeslaDischargeEngine {
             for (int i = 0; i < extras; i++) {
                 Vector3f spokeEnd = new Vector3f(firstAnchor).fma(4.5f + random.nextFloat() * 5.0f, renderer.randomUnitVector());
                 ArcTree spoke = ArcGeometry.generateFractalArc(firstAnchor, spokeEnd, spokeParams, random);
-                renderer.spawnVolumetricArc(world, spoke, theme, 0.06f, 4, false, false, basePhase + i * 0.11);
+                renderer.spawnVolumetricArc(world, spoke, theme, 0.06f, 4, false, false, basePhase + i * 0.11, 0.12f, 0.05f, player, false, false);
             }
         }
     }
@@ -355,12 +378,10 @@ public final class TeslaDischargeEngine {
             List<Player> receivers = renderer.collectReceivers(world, center.x, center.y, center.z);
 
             soundEngine.playNovaDetonate(centerLoc);
-            if (config.enableColoredFlashes()) {
-                renderer.spawnParticle(world, receivers, Particle.FLASH, center.x, center.y, center.z, 1, 0, 0, 0, 0, theme.sampleFlashColor(phase), true);
-            }
-            renderer.renderImpactBurst(world, receivers, center, theme, 3.2f, 24, phase);
-            renderer.renderImpactBurst(world, receivers, center, theme, 6.2f, 28, phase + 0.3);
-            renderer.spawnParticle(world, receivers, Particle.SONIC_BOOM, center.x, center.y, center.z, 1, 0, 0, 0, 0, null, true);
+            // 不再在玩家本人中心刷 Particle.FLASH，保留 SONIC_BOOM 与扩散等离子环防止闪屏
+            renderer.renderImpactBurst(world, receivers, center, theme, 3.2f, 24, phase, false);
+            renderer.renderImpactBurst(world, receivers, center, theme, 6.2f, 28, phase + 0.3, false);
+            renderer.spawnParticle(world, receivers, Particle.SONIC_BOOM, center.x, center.y, center.z, 1, 0, 0, 0, 0, null, true, false);
 
             Collection<Entity> nearby = world.getNearbyEntities(centerLoc, radius, radius * 0.85, radius);
             int hitCount = 0;
@@ -372,7 +393,7 @@ public final class TeslaDischargeEngine {
                     hitCount++;
                     Vector3f targetPos = centerOf(living);
                     ArcTree bolt = ArcGeometry.generateFractalArc(center, targetPos, hitParams, random);
-                    renderer.spawnVolumetricArc(world, bolt, theme, 0.095f, 6, true, true, phase + hitCount * 0.07);
+                    renderer.spawnVolumetricArc(world, bolt, theme, 0.095f, 6, true, true, phase + hitCount * 0.07, 0.14f, 0.06f, p, false, false);
                     applyArcDamage(living, p, centerLoc, dmg, -1);
                     shockManager.applyShock(living, 48, theme);
                 }
@@ -399,7 +420,7 @@ public final class TeslaDischargeEngine {
                     }
                 }
                 ArcTree bolt = ArcGeometry.generateFractalArc(center, end, novaParams, random);
-                renderer.spawnVolumetricArc(world, bolt, theme, 0.08f, 5, config.displayOnForks(), i % 2 == 0, phase + (double) i / ambientBolts);
+                renderer.spawnVolumetricArc(world, bolt, theme, 0.08f, 5, config.displayOnForks(), i % 2 == 0, phase + (double) i / ambientBolts, 0.14f, 0.06f, p, false, false);
                 if (i % 3 == 0) {
                     shockManager.addScorchPoint(toLoc(world, end), 24, theme);
                 }
@@ -424,14 +445,12 @@ public final class TeslaDischargeEngine {
         Location targetLoc = toLoc(world, target);
         soundEngine.playOverchargeBeam(originLoc, targetLoc);
 
-        // 1. 中央超导主束（保留 3D BlockDisplay 主光柱）
         ArcParams coreParams = ArcParams.overchargeCore()
                 .withBranchDensity(config.branchDensity())
                 .withSubdivisionCap(subCap);
         ArcTree central = ArcGeometry.generateFractalArc(origin, target, coreParams, random);
-        renderer.spawnVolumetricArc(world, central, theme, coreParams.baseThickness(), 7, true, true, phase, 0.10f, 0.02f);
+        renderer.spawnVolumetricArc(world, central, theme, coreParams.baseThickness(), 7, true, true, phase, 0.10f, 0.02f, player, true, false);
 
-        // 2. 三股螺旋等离子束（低/中档位纯粒子，高档位带 Display）
         float turns = Math.max(2.0f, beamLen / 6.5f);
         for (int s = 0; s < 3; s++) {
             ArcTree helix = ArcGeometry.generateHelixArc(
@@ -439,10 +458,9 @@ public final class TeslaDischargeEngine {
                     0.82f, turns, (float) (phase * Math.PI * 2.0),
                     0.12f, random
             );
-            renderer.spawnVolumetricArc(world, helix, theme, 0.072f, 6, config.displayOnForks(), false, phase + s * 0.33, 0.09f, 0.01f);
+            renderer.spawnVolumetricArc(world, helix, theme, 0.072f, 6, config.displayOnForks(), false, phase + s * 0.33, 0.09f, 0.01f, player, false, false);
         }
 
-        // 3. 沿轴线垂直等离子激波环
         float ringSpacing = config.displaySheathEnabled() ? 2.8f : 4.2f;
         int ringCount = Math.max(2, (int) (beamLen / ringSpacing));
         for (int i = 1; i <= ringCount; i++) {
@@ -453,7 +471,6 @@ public final class TeslaDischargeEngine {
             renderer.renderSonicPulseRing(world, ringCenter, axis, radius, theme, phase + i * 0.08, sonic);
         }
 
-        // 4. 径向撕裂分叉（粒子渲染，不再逐条扫描方块）
         int radialCount = config.overchargeRadialBolts() + Math.min(8, attrs.level());
         ArcParams sideParams = new ArcParams(Math.min(3, subCap), 0.95f, 0.2f, 1, 0.35f, 0.25f, 0.058f);
         for (int i = 0; i < radialCount; i++) {
@@ -463,18 +480,16 @@ public final class TeslaDischargeEngine {
             float len = 3.0f + random.nextFloat() * 4.8f;
             Vector3f end = new Vector3f(anchor).fma(len, dir);
             ArcTree sideArc = ArcGeometry.generateFractalArc(anchor, end, sideParams, random);
-            renderer.spawnVolumetricArc(world, sideArc, theme, sideParams.baseThickness(), 5, false, false, phase + (double) i / radialCount);
+            renderer.spawnVolumetricArc(world, sideArc, theme, sideParams.baseThickness(), 5, false, false, phase + (double) i / radialCount, 0.12f, 0.04f, player, false, false);
         }
 
-        // 5. 终点等离子喷泉
         List<Player> targetReceivers = renderer.collectReceivers(world, target.x, target.y, target.z);
-        renderer.renderImpactBurst(world, targetReceivers, target, theme, 2.2f, 22, phase);
-        renderer.renderImpactBurst(world, targetReceivers, target, theme, 4.4f, 26, phase + 0.25);
-        renderer.spawnParticle(world, targetReceivers, Particle.END_ROD, target.x, target.y + 0.3, target.z, 14, 0.65, 1.15, 0.65, 0.32, null, false);
-        renderer.spawnParticle(world, targetReceivers, Particle.SOUL_FIRE_FLAME, target.x, target.y + 0.2, target.z, 14, 0.8, 0.8, 0.8, 0.22, null, false);
+        renderer.renderImpactBurst(world, targetReceivers, target, theme, 2.2f, 22, phase, false);
+        renderer.renderImpactBurst(world, targetReceivers, target, theme, 4.4f, 26, phase + 0.25, false);
+        renderer.spawnParticle(world, targetReceivers, Particle.END_ROD, target.x, target.y + 0.3, target.z, 14, 0.65, 1.15, 0.65, 0.32, null, false, false);
+        renderer.spawnParticle(world, targetReceivers, Particle.SOUL_FIRE_FLAME, target.x, target.y + 0.2, target.z, 14, 0.8, 0.8, 0.8, 0.22, null, false, false);
         shockManager.addScorchPoint(targetLoc, 48, theme);
 
-        // 6. 使用紧凑 AABB 替代全图 getLivingEntities() 遍历！
         double dmg = config.overchargeDamage() * attrs.damageMultiplier(config);
         Set<UUID> damaged = new HashSet<>();
         double cylinderRadiusSq = 2.6 * 2.6;
@@ -554,43 +569,70 @@ public final class TeslaDischargeEngine {
         }
     }
 
+    /**
+     * 按准星锥形角度 + 近距圆柱半径自动索敌（带敌对优先级、黏性锁定防抖与可选视线遮挡检测）。
+     */
     private AimResult findAimTarget(Player player, double maxRange, boolean allowConductiveSnap) {
         World world = player.getWorld();
         Location eye = player.getEyeLocation();
         Vector dir = eye.getDirection().normalize();
+        Vector3f eyeVec = toVec3f(eye);
+        Vector3f unitDir = new Vector3f((float) dir.getX(), (float) dir.getY(), (float) dir.getZ());
+
+        boolean autoAim = config.autoAimEnabled();
+        double coneDeg = autoAim ? config.autoAimConeAngleDegrees() : 4.0;
+        double minRadius = autoAim ? config.autoAimMinConeRadius() : 0.9;
+        boolean requireLos = autoAim && config.autoAimRequireLineOfSight();
+        boolean prioritizeHostiles = autoAim && config.autoAimPrioritizeHostiles();
+        UUID stickyId = lockedTargetIds.get(player.getUniqueId());
+
+        double expand = Math.max(minRadius, maxRange * Math.sin(Math.toRadians(coneDeg)));
+        Vector farPoint = eye.toVector().add(dir.clone().multiply(maxRange));
+        BoundingBox searchBox = BoundingBox.of(eye.toVector(), farPoint).expand(Math.min(expand, 18.0));
+
+        record ScoredCandidate(LivingEntity entity, Vector3f center, double score) {}
+        List<ScoredCandidate> candidates = new ArrayList<>();
+
+        for (Entity entity : world.getNearbyEntities(searchBox, e -> e instanceof LivingEntity)) {
+            LivingEntity living = (LivingEntity) entity;
+            if (!isValidTarget(living, player)) {
+                continue;
+            }
+            Vector3f pos = centerOf(living);
+            boolean isHostile = living instanceof Monster;
+            boolean isSticky = stickyId != null && stickyId.equals(living.getUniqueId());
+            double score = ArcGeometry.scoreCrosshairTarget(
+                    eyeVec, unitDir, pos, maxRange, coneDeg, minRadius,
+                    isHostile, prioritizeHostiles, isSticky
+            );
+            if (Double.isFinite(score)) {
+                candidates.add(new ScoredCandidate(living, pos, score));
+            }
+        }
+
+        candidates.sort(Comparator.comparingDouble(ScoredCandidate::score));
+        for (ScoredCandidate cand : candidates) {
+            if (requireLos) {
+                Vector toTarget = new Vector(cand.center.x - eyeVec.x, cand.center.y - eyeVec.y, cand.center.z - eyeVec.z);
+                double dist = toTarget.length();
+                if (dist > 0.6) {
+                    Vector unit = toTarget.multiply(1.0 / dist);
+                    RayTraceResult hit = world.rayTraceBlocks(eye, unit, dist - 0.35, FluidCollisionMode.NEVER, true);
+                    if (hit != null) {
+                        continue;
+                    }
+                }
+            }
+            lockedTargetIds.put(player.getUniqueId(), cand.entity.getUniqueId());
+            return new AimResult(cand.center, cand.entity, false);
+        }
+
+        lockedTargetIds.remove(player.getUniqueId());
 
         RayTraceResult blockHit = world.rayTraceBlocks(eye, dir, maxRange, FluidCollisionMode.SOURCE_ONLY, true);
-        double limitDist = blockHit != null ? blockHit.getHitPosition().distance(eye.toVector()) : maxRange;
         Location fallbackEnd = blockHit != null
                 ? blockHit.getHitPosition().toLocation(world)
                 : eye.clone().add(dir.clone().multiply(maxRange));
-
-        LivingEntity bestTarget = null;
-        double bestScore = Double.MAX_VALUE;
-        for (Entity entity : world.getNearbyEntities(eye.clone().add(dir.clone().multiply(limitDist * 0.5)), limitDist * 0.6 + 2.0, limitDist * 0.6 + 2.0, limitDist * 0.6 + 2.0)) {
-            if (!(entity instanceof LivingEntity living) || !isValidTarget(living, player)) {
-                continue;
-            }
-            Vector toEnt = living.getBoundingBox().getCenter().subtract(eye.toVector());
-            double along = toEnt.dot(dir);
-            if (along < 0.8 || along > limitDist + 0.6) {
-                continue;
-            }
-            Vector perp = toEnt.clone().subtract(dir.clone().multiply(along));
-            double distToRay = perp.length();
-            double allowedRadius = Math.max(1.25, 0.85 + along * 0.085);
-            if (distToRay <= allowedRadius) {
-                double score = distToRay * 3.0 + along * 0.25;
-                if (score < bestScore) {
-                    bestScore = score;
-                    bestTarget = living;
-                }
-            }
-        }
-
-        if (bestTarget != null) {
-            return new AimResult(centerOf(bestTarget), bestTarget, false);
-        }
 
         if (allowConductiveSnap && config.conductiveBlockSnapRadius() > 0.0) {
             Location metal = ConductiveBlockFinder.findNearestConductiveBlock(fallbackEnd, config.conductiveBlockSnapRadius(), null);

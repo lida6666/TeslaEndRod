@@ -133,6 +133,39 @@ class ArcGeometryTest {
         assertSame(params, params.withSubdivisionCap(7));
     }
 
+    @Test
+    void scoreCrosshairTargetHandlesConeCylinderHostileAndSticky() {
+        Vector3f eye = new Vector3f(0f, 64f, 0f);
+        Vector3f dir = new Vector3f(0f, 0f, 1f);
+
+        // 正对准星 vs 偏离准星
+        double onCenter = ArcGeometry.scoreCrosshairTarget(eye, dir, new Vector3f(0f, 64f, 10f), 26.0, 24.0, 3.0, false, true, false);
+        double offCenter = ArcGeometry.scoreCrosshairTarget(eye, dir, new Vector3f(3f, 64f, 10f), 26.0, 24.0, 3.0, false, true, false);
+        assertTrue(Double.isFinite(onCenter) && Double.isFinite(offCenter));
+        assertTrue(onCenter < offCenter, "On-center target should score better than off-center");
+
+        // 35° 超出 24° 锥角且超过近距圆柱半径 -> 无穷大
+        double outsideCone = ArcGeometry.scoreCrosshairTarget(eye, dir, new Vector3f(10.5f, 64f, 15f), 26.0, 24.0, 3.0, false, true, false);
+        assertEquals(Double.POSITIVE_INFINITY, outsideCone);
+
+        // 贴脸目标（虽然角度 > 24°，但在 minConeRadius=3.0 内）-> 可锁定
+        double closeWide = ArcGeometry.scoreCrosshairTarget(eye, dir, new Vector3f(2.0f, 64f, 1.5f), 26.0, 24.0, 3.0, false, true, false);
+        assertTrue(Double.isFinite(closeWide), "Close target within minConeRadius should be lockable");
+
+        // 身后目标 -> 无穷大
+        double behind = ArcGeometry.scoreCrosshairTarget(eye, dir, new Vector3f(0f, 64f, -5f), 26.0, 24.0, 3.0, false, true, false);
+        assertEquals(Double.POSITIVE_INFINITY, behind);
+
+        // 敌对生物优先级高于被动生物
+        double passive = ArcGeometry.scoreCrosshairTarget(eye, dir, new Vector3f(1f, 64f, 12f), 26.0, 24.0, 3.0, false, true, false);
+        double hostile = ArcGeometry.scoreCrosshairTarget(eye, dir, new Vector3f(1f, 64f, 12f), 26.0, 24.0, 3.0, true, true, false);
+        assertTrue(hostile < passive, "Hostile target should be prioritized");
+
+        // 黏性锁定目标优先级高于同等条件的未锁定目标
+        double sticky = ArcGeometry.scoreCrosshairTarget(eye, dir, new Vector3f(1f, 64f, 12f), 26.0, 24.0, 3.0, false, true, true);
+        assertTrue(sticky < passive, "Sticky target should receive hysteresis bonus");
+    }
+
     private static void assertBeamAlignment(Vector3f start, Vector3f end, float thickness) {
         Matrix4f mat = ArcGeometry.computeBeamMatrix(start, end, thickness);
         assertNotNull(mat);

@@ -94,6 +94,7 @@ public final class TeslaCommand {
                 .then(buildModeCommand())
                 .then(buildThemeCommand())
                 .then(buildQualityCommand())
+                .then(buildAutoAimCommand())
                 .then(buildInfoCommand())
                 .then(buildClearCommand())
                 .then(buildReloadCommand());
@@ -289,6 +290,35 @@ public final class TeslaCommand {
                         }));
     }
 
+    private LiteralArgumentBuilder<CommandSourceStack> buildAutoAimCommand() {
+        return Commands.literal("autoaim")
+                .requires(src -> src.getSender().hasPermission("teslaendrod.admin"))
+                .then(Commands.literal("on")
+                        .executes(ctx -> {
+                            config.setAutoAimEnabledAndSave(true);
+                            ctx.getSource().getSender().sendMessage(MM.deserialize(
+                                    "<green>⚡ 自动索敌已开启</green> <gray>(准星半角 " + String.format(Locale.US, "%.0f°", config.autoAimConeAngleDegrees()) + ")</gray>"
+                            ));
+                            return Command.SINGLE_SUCCESS;
+                        }))
+                .then(Commands.literal("off")
+                        .executes(ctx -> {
+                            config.setAutoAimEnabledAndSave(false);
+                            ctx.getSource().getSender().sendMessage(MM.deserialize("<yellow>⚡ 自动索敌已关闭（仅直瞄模式）。</yellow>"));
+                            return Command.SINGLE_SUCCESS;
+                        }))
+                .then(Commands.literal("angle")
+                        .then(Commands.argument("degrees", IntegerArgumentType.integer(5, 60))
+                                .executes(ctx -> {
+                                    int deg = IntegerArgumentType.getInteger(ctx, "degrees");
+                                    config.setAutoAimAngleAndSave(deg);
+                                    ctx.getSource().getSender().sendMessage(MM.deserialize(
+                                            "<green>⚡ 自动索敌准星半角已调整为 </green><aqua>" + deg + "°</aqua> <gray>(总锥角 " + (deg * 2) + "°)</gray>"
+                                    ));
+                                    return Command.SINGLE_SUCCESS;
+                                })));
+    }
+
     private LiteralArgumentBuilder<CommandSourceStack> buildInfoCommand() {
         return Commands.literal("info")
                 .executes(ctx -> {
@@ -303,6 +333,10 @@ public final class TeslaCommand {
                     sender.sendMessage(MM.deserialize("<gray>自定义附魔注册: " + (enchantLoaded ? "<green>teslaendrod:tesla_arc (已加载)</green>" : "<yellow>未找到注册表条目 (PDC模式运行)</yellow>")));
                     sender.sendMessage(MM.deserialize("<gray>性能档位: <aqua>" + config.profile().id() + "</aqua> (" + config.profile().displayName()
                             + ") <dark_gray>|</dark_gray> 视距裁剪: <white>" + String.format(Locale.US, "%.0f", config.viewDistance()) + "格</white>"));
+                    sender.sendMessage(MM.deserialize("<gray>自动索敌: " + (config.autoAimEnabled()
+                            ? "<green>开启 (" + String.format(Locale.US, "%.0f°", config.autoAimConeAngleDegrees()) + ")</green>"
+                            : "<yellow>关闭 (直瞄)</yellow>")
+                            + " <dark_gray>|</dark_gray> 第一人称保护: <white>" + String.format(Locale.US, "%.1f格", config.firstPersonClearRadius()) + "</white>"));
                     sender.sendMessage(MM.deserialize("<gray>TPS 自动保护: " + stateColor + guard.state().label() + "</" + (guard.state() == PerformanceGuard.ThrottleState.NORMAL ? "green" : (guard.state() == PerformanceGuard.ThrottleState.THROTTLED ? "yellow" : "red"))
                             + "> <dark_gray>|</dark_gray> MSPT: <white>" + String.format(Locale.US, "%.1fms", guard.lastMspt())
                             + "</white> <dark_gray>|</dark_gray> TPS: <white>" + String.format(Locale.US, "%.1f", guard.lastTps()) + "</white>"));
@@ -403,6 +437,7 @@ public final class TeslaCommand {
         sender.sendMessage(MM.deserialize("<yellow>/tesla mode <模式></yellow> <gray>- 切换放电模式</gray>"));
         sender.sendMessage(MM.deserialize("<yellow>/tesla theme <主题></yellow> <gray>- 切换视觉配色</gray>"));
         sender.sendMessage(MM.deserialize("<yellow>/tesla quality <eco|balanced|ultra></yellow> <gray>- 一键切换服务端性能档位</gray>"));
+        sender.sendMessage(MM.deserialize("<yellow>/tesla autoaim <on|off|angle <5-60>></yellow> <gray>- 开关准星附近自动索敌或调整半角</gray>"));
         sender.sendMessage(MM.deserialize("<yellow>/tesla info</yellow> <gray>- 查看 MSPT / TPS 保护 / 粒子与 Display 实时监控</gray>"));
         sender.sendMessage(MM.deserialize("<yellow>/tesla clear</yellow> <gray>- 清理所有活跃电弧与 3D 展示实体</gray>"));
         sender.sendMessage(MM.deserialize("<yellow>/tesla reload</yellow> <gray>- 热重载配置文件</gray>"));

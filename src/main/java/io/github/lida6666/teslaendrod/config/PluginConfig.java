@@ -5,7 +5,7 @@ import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
 
 /**
- * 强类型配置封装，支持性能预设切换（eco / balanced / ultra）与热重载。
+ * 强类型配置封装，支持性能预设切换（eco / balanced / ultra）、自动索敌参数与热重载。
  */
 public final class PluginConfig {
 
@@ -26,6 +26,15 @@ public final class PluginConfig {
     private int baseChainTargets;
     private int chainTargetsPerLevel;
     private double chainJumpRange;
+
+    private boolean autoAimEnabled;
+    private double autoAimConeAngleDegrees;
+    private double autoAimMinConeRadius;
+    private boolean autoAimRequireLineOfSight;
+    private boolean autoAimPrioritizeHostiles;
+    private double firstPersonClearRadius;
+    private double flashMinEyeDistance;
+
     private double particleStep;
     private double branchDensity;
     private int subdivisionCap;
@@ -106,6 +115,14 @@ public final class PluginConfig {
         chainTargetsPerLevel = Math.max(0, c.getInt("arc.chain-targets-per-level", 2));
         chainJumpRange = Math.max(2.0, c.getDouble("arc.chain-jump-range", 11.0));
 
+        autoAimEnabled = c.getBoolean("arc.auto-aim.enabled", true);
+        autoAimConeAngleDegrees = Math.clamp(c.getDouble("arc.auto-aim.cone-angle-degrees", 24.0), 5.0, 60.0);
+        autoAimMinConeRadius = Math.clamp(c.getDouble("arc.auto-aim.min-cone-radius", 3.0), 0.8, 8.0);
+        autoAimRequireLineOfSight = c.getBoolean("arc.auto-aim.require-line-of-sight", true);
+        autoAimPrioritizeHostiles = c.getBoolean("arc.auto-aim.prioritize-hostiles", true);
+        firstPersonClearRadius = Math.clamp(c.getDouble("arc.first-person-clear-radius", 2.8), 0.0, 6.0);
+        flashMinEyeDistance = Math.clamp(c.getDouble("arc.flash-min-eye-distance", 5.0), 0.0, 24.0);
+
         double rawStep = c.getDouble("arc.particle-step", -1.0);
         particleStep = rawStep > 0.0 ? Math.clamp(rawStep, 0.04, 0.75) : profile.particleStep();
 
@@ -166,6 +183,18 @@ public final class PluginConfig {
         reload();
     }
 
+    public void setAutoAimEnabledAndSave(boolean enabled) {
+        plugin.getConfig().set("arc.auto-aim.enabled", enabled);
+        plugin.saveConfig();
+        reload();
+    }
+
+    public void setAutoAimAngleAndSave(double angleDegrees) {
+        plugin.getConfig().set("arc.auto-aim.cone-angle-degrees", Math.clamp(angleDegrees, 5.0, 60.0));
+        plugin.saveConfig();
+        reload();
+    }
+
     public PerformanceProfile profile() { return profile; }
     public double viewDistance() { return viewDistance; }
     public int maxActiveDisplays() { return maxActiveDisplays; }
@@ -181,6 +210,15 @@ public final class PluginConfig {
     public int baseChainTargets() { return baseChainTargets; }
     public int chainTargetsPerLevel() { return chainTargetsPerLevel; }
     public double chainJumpRange() { return chainJumpRange; }
+
+    public boolean autoAimEnabled() { return autoAimEnabled; }
+    public double autoAimConeAngleDegrees() { return autoAimConeAngleDegrees; }
+    public double autoAimMinConeRadius() { return autoAimMinConeRadius; }
+    public boolean autoAimRequireLineOfSight() { return autoAimRequireLineOfSight; }
+    public boolean autoAimPrioritizeHostiles() { return autoAimPrioritizeHostiles; }
+    public double firstPersonClearRadius() { return firstPersonClearRadius; }
+    public double flashMinEyeDistance() { return flashMinEyeDistance; }
+
     public double particleStep() { return particleStep; }
     public double branchDensity() { return branchDensity; }
     public int subdivisionCap() { return subdivisionCap; }

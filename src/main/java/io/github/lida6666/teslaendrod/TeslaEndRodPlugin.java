@@ -126,16 +126,25 @@ public final class TeslaEndRodPlugin extends JavaPlugin {
             }
             TeslaRodAttributes attrs = rodFactory.readAttributes(item);
             dischargeEngine.tickContinuousStream(player, hand, attrs, tickCounter);
-            if (tickCounter % 10 == 0) {
-                player.sendActionBar(MM.deserialize(
-                        "<aqua>⚡ 持续电弧释放中</aqua> <white>[Lv." + attrs.level()
-                                + " | " + attrs.theme().displayName()
-                                + "]</white> <dark_gray>·</dark_gray> <gray>右键断开</gray>"
-                ));
+            if (tickCounter % 8 == 0) {
+                var locked = dischargeEngine.getLockedTarget(player);
+                if (locked != null) {
+                    int hp = (int) Math.ceil(locked.getHealth());
+                    int maxHp = (int) Math.ceil(locked.getMaxHealth());
+                    player.sendActionBar(MM.deserialize(
+                            "<aqua>⚡ 持续电弧</aqua> <yellow>[锁定: " + locked.getName()
+                                    + " ❤ " + hp + "/" + maxHp + "]</yellow> <dark_gray>·</dark_gray> <gray>右键断开</gray>"
+                    ));
+                } else {
+                    String aimHint = pluginConfig.autoAimEnabled() ? "自动索敌就绪" : "直瞄模式";
+                    player.sendActionBar(MM.deserialize(
+                            "<aqua>⚡ 持续电弧</aqua> <gray>[" + aimHint + "]</gray> <dark_gray>·</dark_gray> <gray>右键断开</gray>"
+                    ));
+                }
             }
         }
 
-        // 2. 手持杖尖常驻电晕火花（降频至每 4 tick 一次，应急保护下暂停）
+        // 2. 手持杖尖常驻电晕火花（降频至每 4 tick，且不遮挡施法者本人视线）
         if (pluginConfig.enableHandCorona() && tickCounter % 4 == 0 && performanceGuard.allowDecorativeEffects()) {
             for (Player player : Bukkit.getOnlinePlayers()) {
                 if (rodListener.streamingPlayers().containsKey(player.getUniqueId())) {
@@ -154,6 +163,7 @@ public final class TeslaEndRodPlugin extends JavaPlugin {
                     TeslaRodAttributes attrs = rodFactory.readAttributes(rod);
                     arcRenderer.renderHandCorona(
                             player.getWorld(),
+                            player,
                             dischargeEngine.computeHandTip(player, hand),
                             attrs.theme(),
                             attrs.level(),

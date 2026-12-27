@@ -30,6 +30,24 @@ arc:
   chain-targets-per-level: 2
   chain-jump-range: 11.0
 
+  # 准星附近自动索敌设置 / Crosshair cone auto-targeting settings
+  auto-aim:
+    enabled: true
+    # 准星半角（24° = 准星周围 48° 锥形范围）
+    cone-angle-degrees: 24.0
+    # 近距离准星圆柱半径（格），避免贴脸偏角脱锁
+    min-cone-radius: 3.0
+    # 是否检测视线遮挡（不穿墙锁定）
+    require-line-of-sight: true
+    # 锥形范围内优先锁定敌对生物
+    prioritize-hostiles: true
+
+  # 第一人称防遮挡保护半径（格）：仅对施法者本人淡化眼前厚重粒子，旁观者仍看完整特效
+  first-person-clear-radius: 2.8
+
+  # 防闪光保护：只有距离玩家眼睛至少该距离（格）以上的落点才允许发送 Particle.FLASH
+  flash-min-eye-distance: 5.0
+
   # 以下 3 项填 -1 表示跟随 performance.profile 预设
   particle-step: -1
   branch-density: -1

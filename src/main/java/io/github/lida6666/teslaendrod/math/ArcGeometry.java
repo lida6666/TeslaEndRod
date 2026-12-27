@@ -54,7 +54,7 @@ public final class ArcGeometry {
         }
 
         public static ArcParams stream() {
-            return new ArcParams(5, 0.65f, 0.45f, 3, 0.36f, 0.30f, 0.078f);
+            return new ArcParams(5, 0.56f, 0.12f, 3, 0.34f, 0.25f, 0.048f);
         }
 
         public static ArcParams chain() {
@@ -110,6 +110,46 @@ public final class ArcGeometry {
     private static final float EPS = 1.0e-4f;
 
     private ArcGeometry() {
+    }
+
+    /**
+     * 按准星锥形角度 + 近距圆柱半径对候选目标打分（分数越低优先级越高；返回 {@link Double#POSITIVE_INFINITY} 表示不在范围内）。
+     */
+    public static double scoreCrosshairTarget(
+            Vector3f eye,
+            Vector3f unitDir,
+            Vector3f targetPos,
+            double maxRange,
+            double maxConeAngleDeg,
+            double minConeRadius,
+            boolean isHostile,
+            boolean prioritizeHostiles,
+            boolean isStickyTarget
+    ) {
+        Vector3f toTarget = new Vector3f(targetPos).sub(eye);
+        double dist = toTarget.length();
+        if (!Double.isFinite(dist) || dist < 0.8 || dist > maxRange) {
+            return Double.POSITIVE_INFINITY;
+        }
+        double along = toTarget.dot(unitDir);
+        if (along <= 0.5) {
+            return Double.POSITIVE_INFINITY;
+        }
+        double cosAngle = Math.clamp(along / dist, -1.0, 1.0);
+        double angleDeg = Math.toDegrees(Math.acos(cosAngle));
+        double perpDistSq = Math.max(0.0, dist * dist - along * along);
+        double perpDist = Math.sqrt(perpDistSq);
+        if (angleDeg > maxConeAngleDeg && perpDist > minConeRadius) {
+            return Double.POSITIVE_INFINITY;
+        }
+        double score = angleDeg * 2.2 + dist * 0.35;
+        if (prioritizeHostiles && isHostile) {
+            score *= 0.65;
+        }
+        if (isStickyTarget) {
+            score *= 0.65;
+        }
+        return score;
     }
 
     /**

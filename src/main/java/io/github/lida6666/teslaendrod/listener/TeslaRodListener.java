@@ -122,17 +122,15 @@ public final class TeslaRodListener implements Listener {
             ArcTheme nextTheme = attrs.theme().next();
             factory.updateRod(item, attrs.withTheme(nextTheme));
             soundEngine.playSwitchChime(player, 1.75f);
-            if (config.enableColoredFlashes()) {
-                Vector3f tip = dischargeEngine.computeHandTip(player, hand);
-                renderer.spawnParticle(
-                        player.getWorld(),
-                        renderer.collectReceivers(player.getWorld(), tip.x, tip.y, tip.z),
-                        Particle.FLASH,
-                        tip.x, tip.y, tip.z, 1, 0, 0, 0, 0,
-                        nextTheme.sampleFlashColor(0.2),
-                        true
-                );
-            }
+            Vector3f tip = dischargeEngine.computeHandTip(player, hand);
+            renderer.spawnParticle(
+                    player.getWorld(),
+                    renderer.collectReceivers(player.getWorld(), tip.x, tip.y, tip.z),
+                    Particle.ELECTRIC_SPARK,
+                    tip.x, tip.y, tip.z, 4, 0.08, 0.08, 0.08, 0.08,
+                    null,
+                    true
+            );
             player.sendActionBar(MM.deserialize(
                     "<gray>✦ 视觉主题切换为: </gray><bold><gradient:" + nextTheme.gradientStartHex()
                             + ":" + nextTheme.gradientEndHex() + ">" + nextTheme.displayName() + "</gradient></bold>"
@@ -243,16 +241,14 @@ public final class TeslaRodListener implements Listener {
                     "<aqua>⚡ 持续电弧已</aqua><bold><green>开启</green></bold> <dark_gray>|</dark_gray> <gray>再次右键停止</gray>"
             ));
             Vector3f tip = dischargeEngine.computeHandTip(player, hand);
-            if (config.enableColoredFlashes()) {
-                renderer.spawnParticle(
-                        player.getWorld(),
-                        renderer.collectReceivers(player.getWorld(), tip.x, tip.y, tip.z),
-                        Particle.FLASH,
-                        tip.x, tip.y, tip.z, 1, 0, 0, 0, 0,
-                        attrs.theme().sampleFlashColor(0.0),
-                        true
-                );
-            }
+            renderer.spawnParticle(
+                    player.getWorld(),
+                    renderer.collectReceivers(player.getWorld(), tip.x, tip.y, tip.z),
+                    Particle.ELECTRIC_SPARK,
+                    tip.x, tip.y, tip.z, 4, 0.08, 0.08, 0.08, 0.08,
+                    null,
+                    true
+            );
         }
     }
 

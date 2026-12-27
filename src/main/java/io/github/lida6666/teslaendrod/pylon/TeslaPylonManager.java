@@ -21,6 +21,8 @@ import org.bukkit.Location;
 import org.bukkit.Particle;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
+import org.bukkit.block.data.Directional;
 import org.bukkit.block.data.type.LightningRod;
 import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Monster;
@@ -42,12 +44,12 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * 管理已放置的特斯拉避雷针 / 末地烛电塔（2h2g / 1G 性能优化版）：
+ * 管理已放置的特斯拉避雷针 / 末地烛电塔（v1.2.0 醒目开放半球电弧 + 保留预算防饿死版）：
  * <ul>
- *     <li>使用 {@link World#getType(int, int, int)} 校验方块有效性，避免高频 CraftBlock 分配</li>
- *     <li>玩家距离剔除：无人观看时完全跳过环境电弧、电晕与双塔桥渲染</li>
- *     <li>错峰分批执行 + 每 tick 最大轮询电塔上限，消除多塔同帧尖峰</li>
- *     <li>导电方块吸附目标缓存 100 tick（5 秒）</li>
+ *     <li>放置瞬间释放 3 道向上冲天的特斯拉电弧与红石脉冲</li>
+ *     <li>始终通过 {@link TeslaArcRenderer#spawnPylonArc} 启用 3D {@code BlockDisplay} 与独立保留预算，确保 eco 档位下依旧清晰可见</li>
+ *     <li>环境放电严格朝向避雷针尖端的开放半球（不再插进地面泥土里）</li>
+ *     <li>常规电晕与环境放电不触发 {@code Particle.FLASH}，避免靠近自家电塔时闪屏</li>
  * </ul>
  */
 public final class TeslaPylonManager {
@@ -156,9 +158,23 @@ public final class TeslaPylonManager {
         addInMemory(pylon);
         saveChunk(block.getChunk());
 
-        Location tip = pylon.tipLocation(block.getWorld());
+        World world = block.getWorld();
+        Location tip = pylon.tipLocation(world);
+        Vector3f tipVec = TeslaDischargeEngine.toVec3f(tip);
+        BlockFace facing = readFacing(block);
         soundEngine.playPylonActivate(tip);
-        renderer.renderImpactBurst(block.getWorld(), TeslaDischargeEngine.toVec3f(tip), theme, 1.5f, 18, random.nextDouble());
+        renderer.renderImpactBurst(world, renderer.collectReceivers(world, tip.getX(), tip.getY(), tip.getZ()), tipVec, theme, 1.5f, 18, random.nextDouble(), true);
+
+        // 放置瞬间释放 3 道冲天电弧，给予鲜明的电塔激活反馈
+        ArcParams flareParams = ArcParams.snap()
+                .withBranchDensity(Math.max(0.75, config.branchDensity()))
+                .withSubdivisionCap(Math.min(config.subdivisionCap(), 4));
+        for (int i = 0; i < 3; i++) {
+            float len = 3.2f + random.nextFloat() * 2.8f;
+            Vector3f end = new Vector3f(tipVec).fma(len, randomHemisphereDirection(facing));
+            ArcTree flare = ArcGeometry.generateFractalArc(tipVec, end, flareParams, random);
+            renderer.spawnPylonArc(world, flare, theme, 0.072f, 6, false, false, i * 0.25);
+        }
         pulseLightningRod(block);
     }
 
@@ -191,7 +207,7 @@ public final class TeslaPylonManager {
         double phase = (currentTick % 45) / 45.0;
         double viewDist = config.viewDistance();
         double defensePlayerRange = Math.max(viewDist, 64.0);
-        boolean decorative = guard.allowDecorativeEffects();
+        boolean allowAmbient = guard.state() != PerformanceGuard.ThrottleState.EMERGENCY;
 
         List<TeslaPylon> validPylons = new ArrayList<>(pylons.size());
         List<TeslaPylon> stalePylons = null;
@@ -225,8 +241,8 @@ public final class TeslaPylonManager {
             return;
         }
 
-        // 1. 双电塔共振“雅各布天梯”等离子电弧桥（仅当至少一端有玩家可见时渲染）
-        if (decorative && config.pylonBridgeRange() > 0.0
+        // 1. 双电塔共振“雅各布天梯”等离子电弧桥（独立保留预算 + 3D Display）
+        if (allowAmbient && config.pylonBridgeRange() > 0.0
                 && currentTick % config.pylonBridgeIntervalTicks() == 0) {
             double bridgeSq = config.pylonBridgeRange() * config.pylonBridgeRange();
             ArcParams bridgeParams = ArcParams.bridge()
@@ -264,7 +280,7 @@ public final class TeslaPylonManager {
                             bridgeParams,
                             random
                     );
-                    renderer.spawnVolumetricArc(world, bridge, a.theme(), bridgeParams.baseThickness(), 4, true, false, phase + i * 0.17, 0.18f, 0.12f);
+                    renderer.spawnPylonArc(world, bridge, a.theme(), bridgeParams.baseThickness(), 5, false, false, phase + i * 0.17);
                     if (currentTick % 12 == 0) {
                         soundEngine.playPylonHum(tipA);
                     }
@@ -272,14 +288,14 @@ public final class TeslaPylonManager {
             }
         }
 
-        // 2. 单塔错峰轮询处理（受 maxPylonsTickedPerTick 硬上限约束）
+        // 2. 单塔错峰轮询处理
         int budget = Math.min(totalValid, config.maxPylonsTickedPerTick());
         int startIdx = roundRobinCursor % totalValid;
         roundRobinCursor = (startIdx + budget) % totalValid;
 
         ArcParams ambientParams = ArcParams.snap()
-                .withBranchDensity(config.branchDensity() * 0.70)
-                .withSubdivisionCap(Math.min(config.subdivisionCap(), 3));
+                .withBranchDensity(Math.max(0.75, config.branchDensity()))
+                .withSubdivisionCap(Math.min(config.subdivisionCap(), 4));
         ArcParams attackParams = ArcParams.snap()
                 .withBranchDensity(config.branchDensity())
                 .withSubdivisionCap(config.subdivisionCap());
@@ -301,18 +317,20 @@ public final class TeslaPylonManager {
 
             PylonRuntime runtime = runtimes.computeIfAbsent(pylon.blockKey(), k -> new PylonRuntime(random.nextInt(16)));
             long staggered = currentTick + runtime.staggerOffset;
+            Block pylonBlock = world.getBlockAt(pylon.x(), pylon.y(), pylon.z());
             Location tip = pylon.tipLocation(world);
             Vector3f tipVec = TeslaDischargeEngine.toVec3f(tip);
             ArcTheme theme = pylon.theme();
 
-            // 尖端常驻电晕微光（每 4 tick）
-            if (hasViewer && decorative && staggered % 4 == 0) {
+            // 尖端常驻电晕微光（每 3 tick）
+            if (hasViewer && allowAmbient && staggered % 3 == 0) {
                 List<Player> receivers = renderer.collectReceivers(world, tip.getX(), tip.getY(), tip.getZ());
-                renderer.spawnParticle(world, receivers, Particle.ELECTRIC_SPARK, tip.getX(), tip.getY(), tip.getZ(), 1, 0.12, 0.12, 0.12, 0.05, null, false);
+                renderer.spawnParticle(world, receivers, Particle.ELECTRIC_SPARK, tip.getX(), tip.getY(), tip.getZ(), 2, 0.14, 0.14, 0.14, 0.06, null, false, true);
+                renderer.spawnParticle(world, receivers, Particle.DUST, tip.getX(), tip.getY(), tip.getZ(), 2, 0.12, 0.12, 0.12, 0, new Particle.DustOptions(theme.sampleMidColor(phase), 0.92f), false, true);
             }
 
-            // 环境放电（吸附目标缓存 100 tick = 5 秒）
-            if (hasViewer && decorative && staggered % config.pylonAmbientArcIntervalTicks() == 0) {
+            // 环境放电：朝开放半球跃动（永不钻入地下泥土），并始终启用 3D Display 与保留预算
+            if (hasViewer && allowAmbient && staggered % config.pylonAmbientArcIntervalTicks() == 0) {
                 if (currentTick >= runtime.nextMetalScanTick) {
                     runtime.nextMetalScanTick = currentTick + 100L;
                     double scanRadius = Math.min(5.0, config.conductiveBlockSnapRadius() + 1.0);
@@ -322,15 +340,15 @@ public final class TeslaPylonManager {
                 }
                 Vector3f end;
                 boolean hitMetal = false;
-                if (runtime.cachedMetalTarget != null && random.nextFloat() < 0.72f) {
+                if (runtime.cachedMetalTarget != null && random.nextFloat() < 0.65f) {
                     end = runtime.cachedMetalTarget;
                     hitMetal = true;
                 } else {
-                    float len = 2.6f + random.nextFloat() * 3.4f;
-                    end = new Vector3f(tipVec).fma(len, renderer.randomUnitVector());
+                    float len = 2.8f + random.nextFloat() * 3.4f;
+                    end = new Vector3f(tipVec).fma(len, randomHemisphereDirection(readFacing(pylonBlock)));
                 }
                 ArcTree arc = ArcGeometry.generateFractalArc(tipVec, end, ambientParams, random);
-                renderer.spawnVolumetricArc(world, arc, theme, 0.055f, 3, config.displaySheathEnabled(), hitMetal, phase + random.nextDouble() * 0.2);
+                renderer.spawnPylonArc(world, arc, theme, 0.062f, 5, hitMetal, false, phase + random.nextDouble() * 0.2);
             }
 
             // 自动攻击敌对生物
@@ -348,20 +366,43 @@ public final class TeslaPylonManager {
                         .toList();
 
                 if (!hostiles.isEmpty()) {
-                    pulseLightningRod(world.getBlockAt(pylon.x(), pylon.y(), pylon.z()));
+                    pulseLightningRod(pylonBlock);
                 }
 
                 for (int idx = 0; idx < hostiles.size(); idx++) {
                     LivingEntity target = hostiles.get(idx);
                     Vector3f targetPos = TeslaDischargeEngine.centerOf(target);
                     ArcTree bolt = ArcGeometry.generateFractalArc(tipVec, targetPos, attackParams, random);
-                    renderer.spawnVolumetricArc(world, bolt, theme, 0.075f, 4, true, true, phase + idx * 0.15);
+                    renderer.spawnPylonArc(world, bolt, theme, 0.075f, 5, true, true, phase + idx * 0.15);
                     dischargeEngine.applyArcDamage(target, owner, tip, dmg, -1);
                     shockManager.applyShock(target, 24, theme);
                     soundEngine.playChainZap(target.getLocation(), idx);
                 }
             }
         }
+    }
+
+    private Vector3f randomHemisphereDirection(BlockFace facing) {
+        Vector3f axis = new Vector3f(facing.getModX(), facing.getModY(), facing.getModZ());
+        if (axis.lengthSquared() < 0.5f) {
+            axis.set(0f, 1f, 0f);
+        } else {
+            axis.normalize();
+        }
+        Vector3f candidate = renderer.randomUnitVector();
+        float dot = candidate.dot(axis);
+        if (dot < 0.12f) {
+            // 反射回开放半球并稍微偏向朝向法线
+            candidate.fma(0.35f - dot, axis).normalize();
+        }
+        return candidate;
+    }
+
+    private static BlockFace readFacing(Block block) {
+        if (block.getBlockData() instanceof Directional directional) {
+            return directional.getFacing();
+        }
+        return BlockFace.UP;
     }
 
     private void pulseLightningRod(Block block) {
