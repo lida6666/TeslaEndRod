@@ -1,0 +1,80 @@
+# TeslaEndRod 配置文件 / Configuration
+# 默认预设拉满视觉效果（不考虑性能限制），如需适配多人服可酌情调低粒子密度或关闭部分特效。
+# Default preset maximizes visual spectacle without performance compromises.
+
+arc:
+  # 基础射程与每级附魔增加的射程（格） / Base range and range per enchantment level (blocks)
+  base-range: 26.0
+  range-per-level: 6.0
+
+  # 连锁电弧基础目标数、每级增加数量及跳变半径 / Chain lightning target counts and jump range
+  base-chain-targets: 3
+  chain-targets-per-level: 2
+  chain-jump-range: 11.0
+
+  # 粒子采样步长（越小越密集连贯，最低 0.04） / Particle sampling step (lower = denser, min 0.04)
+  particle-step: 0.09
+
+  # 利希滕贝格分叉与毛细支路密度倍率 / Lichtenberg fork & dendrite density multiplier
+  branch-density: 1.0
+
+  # 是否启用 3D 体积 BlockDisplay 等离子核心与半透明外鞘 / Enable 3D volumetric BlockDisplay beams
+  enable-block-display-beams: true
+
+  # 是否启用 Paper 26.x 原生 Particle.TRAIL 高帧率流光拖尾 / Enable native Particle.TRAIL streamers
+  enable-trail-streamers: true
+
+  # 是否启用主题配色的高压爆闪 Particle.FLASH / Enable RGB-colored high-voltage flashes
+  enable-colored-flashes: true
+
+  # 超导过载模式是否附带 Sonic Boom 音爆环 / Enable sonic boom rings on Overcharge Beam
+  enable-sonic-boom-on-overcharge: true
+
+  # 手持末地烛时是否在杖尖持续跃动电晕火花 / Enable ambient corona sparks while holding the rod
+  enable-hand-corona: true
+
+  # 空气落点自动吸附附近导电方块（避雷针、铜、铁、铁链、水等）的半径 / Conductive block snap radius
+  conductive-block-snap-radius: 7.0
+
+damage:
+  # 是否造成伤害 / Enable arc damage
+  enabled: true
+  # 是否允许伤害玩家（PvP） / Allow PvP damage
+  pvp: false
+  # 是否伤害已驯服的宠物 / Allow hurting tamed pets
+  hurt-tamed-pets: false
+
+  # 各模式基础伤害 / Base damage per mode
+  continuous-damage-per-hit: 2.5
+  snap-damage: 7.0
+  chain-storm-damage: 8.5
+  nova-damage: 10.0
+  overcharge-damage: 16.0
+
+  # 附魔等级每高于 1 级增加的伤害倍率（0.25 = +25%/级） / Damage bonus per level above 1
+  damage-level-multiplier: 0.25
+
+cooldown-ticks:
+  snap: 5
+  chain-storm: 22
+  tesla-nova: 45
+  overcharge-beam: 55
+
+pylon:
+  # 是否启用放置后的特斯拉线圈电塔 / Enable placed Tesla Coil End Rod towers
+  enabled: true
+  # 电塔日常电晕电弧发射间隔（tick） / Ambient corona discharge interval (ticks)
+  ambient-arc-interval-ticks: 3
+  # 双电塔之间拉起“雅各布天梯”共振等离子电弧桥的最大距离 / Dual-coil resonant plasma bridge range
+  bridge-range: 18.0
+  # 自动索敌敌对生物范围、开关、伤害与攻击间隔 / Hostile auto-defense settings
+  attack-range: 14.0
+  attack-hostiles: true
+  attack-damage: 4.5
+  attack-interval-ticks: 10
+
+sound:
+  # 是否启用分层音效 / Enable layered sound design
+  enabled: true
+  # 音量倍率 / Global sound volume multiplier
+  volume-multiplier: 1.0
