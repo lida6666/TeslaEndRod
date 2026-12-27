@@ -3,6 +3,7 @@ package io.github.lida6666.teslaendrod.pylon;
 import io.github.lida6666.teslaendrod.combat.ConductiveBlockFinder;
 import io.github.lida6666.teslaendrod.combat.ShockStatusManager;
 import io.github.lida6666.teslaendrod.combat.TeslaDischargeEngine;
+import io.github.lida6666.teslaendrod.config.PerformanceGuard;
 import io.github.lida6666.teslaendrod.config.PluginConfig;
 import io.github.lida6666.teslaendrod.item.TeslaRodFactory;
 import io.github.lida6666.teslaendrod.keys.TeslaKeys;
@@ -41,30 +42,43 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * 管理已放置的特斯拉避雷针 / 末地烛电塔：
+ * 管理已放置的特斯拉避雷针 / 末地烛电塔（2h2g / 1G 性能优化版）：
  * <ul>
- *     <li>基于区块 PDC 持久化，支持重启与区块重载自动恢复</li>
- *     <li>支持全部 8 种铜质避雷针（含氧化/涂蜡）及末地烛，放电与激活时触发真实避雷针白光与红石脉冲</li>
- *     <li>双电塔间自动拉起“雅各布天梯”共振等离子电弧桥</li>
- *     <li>周期性向附近避雷针 / 金属块 / 空气释放狂暴电晕电弧</li>
- *     <li>自动索敌并发射高压雷击保护周边区域</li>
+ *     <li>使用 {@link World#getType(int, int, int)} 校验方块有效性，避免高频 CraftBlock 分配</li>
+ *     <li>玩家距离剔除：无人观看时完全跳过环境电弧、电晕与双塔桥渲染</li>
+ *     <li>错峰分批执行 + 每 tick 最大轮询电塔上限，消除多塔同帧尖峰</li>
+ *     <li>导电方块吸附目标缓存 100 tick（5 秒）</li>
  * </ul>
  */
 public final class TeslaPylonManager {
 
+    private static final class PylonRuntime {
+        final int staggerOffset;
+        @Nullable Vector3f cachedMetalTarget;
+        long nextMetalScanTick;
+
+        PylonRuntime(int staggerOffset) {
+            this.staggerOffset = staggerOffset;
+        }
+    }
+
     private final JavaPlugin plugin;
     private final PluginConfig config;
+    private final PerformanceGuard guard;
     private final TeslaArcRenderer renderer;
     private final TeslaSoundEngine soundEngine;
     private final TeslaDischargeEngine dischargeEngine;
     private final ShockStatusManager shockManager;
     private final Map<BlockKey, TeslaPylon> pylons = new HashMap<>();
+    private final Map<BlockKey, PylonRuntime> runtimes = new HashMap<>();
     private final Map<ChunkKey, Set<BlockKey>> byChunk = new HashMap<>();
     private final Random random = new Random();
+    private int roundRobinCursor;
 
     public TeslaPylonManager(
             JavaPlugin plugin,
             PluginConfig config,
+            PerformanceGuard guard,
             TeslaArcRenderer renderer,
             TeslaSoundEngine soundEngine,
             TeslaDischargeEngine dischargeEngine,
@@ -72,6 +86,7 @@ public final class TeslaPylonManager {
     ) {
         this.plugin = plugin;
         this.config = config;
+        this.guard = guard;
         this.renderer = renderer;
         this.soundEngine = soundEngine;
         this.dischargeEngine = dischargeEngine;
@@ -96,7 +111,8 @@ public final class TeslaPylonManager {
         if (raw == null || raw.isBlank()) {
             return;
         }
-        UUID worldId = chunk.getWorld().getUID();
+        World world = chunk.getWorld();
+        UUID worldId = world.getUID();
         boolean dirty = false;
         for (String line : raw.split("\n")) {
             TeslaPylon pylon = TeslaPylon.deserializeLine(worldId, line);
@@ -104,7 +120,7 @@ public final class TeslaPylonManager {
                 dirty = true;
                 continue;
             }
-            if (!TeslaRodFactory.isSupportedCarrier(chunk.getWorld().getBlockAt(pylon.x(), pylon.y(), pylon.z()).getType())) {
+            if (!TeslaRodFactory.isSupportedCarrier(world.getType(pylon.x(), pylon.y(), pylon.z()))) {
                 dirty = true;
                 continue;
             }
@@ -121,6 +137,7 @@ public final class TeslaPylonManager {
         if (keys != null) {
             for (BlockKey k : keys) {
                 pylons.remove(k);
+                runtimes.remove(k);
             }
         }
     }
@@ -141,7 +158,7 @@ public final class TeslaPylonManager {
 
         Location tip = pylon.tipLocation(block.getWorld());
         soundEngine.playPylonActivate(tip);
-        renderer.renderImpactBurst(block.getWorld(), TeslaDischargeEngine.toVec3f(tip), theme, 1.5f, 22, random.nextDouble());
+        renderer.renderImpactBurst(block.getWorld(), TeslaDischargeEngine.toVec3f(tip), theme, 1.5f, 18, random.nextDouble());
         pulseLightningRod(block);
     }
 
@@ -152,6 +169,7 @@ public final class TeslaPylonManager {
     public @Nullable TeslaPylon removePylon(Block block) {
         BlockKey bk = BlockKey.of(block);
         TeslaPylon removed = pylons.remove(bk);
+        runtimes.remove(bk);
         if (removed != null) {
             Set<BlockKey> set = byChunk.get(removed.chunkKey());
             if (set != null) {
@@ -171,6 +189,10 @@ public final class TeslaPylonManager {
         }
 
         double phase = (currentTick % 45) / 45.0;
+        double viewDist = config.viewDistance();
+        double defensePlayerRange = Math.max(viewDist, 64.0);
+        boolean decorative = guard.allowDecorativeEffects();
+
         List<TeslaPylon> validPylons = new ArrayList<>(pylons.size());
         List<TeslaPylon> stalePylons = null;
 
@@ -179,8 +201,7 @@ public final class TeslaPylonManager {
             if (world == null || !world.isChunkLoaded(pylon.x() >> 4, pylon.z() >> 4)) {
                 continue;
             }
-            Block block = world.getBlockAt(pylon.x(), pylon.y(), pylon.z());
-            if (!TeslaRodFactory.isSupportedCarrier(block.getType())) {
+            if (!TeslaRodFactory.isSupportedCarrier(world.getType(pylon.x(), pylon.y(), pylon.z()))) {
                 if (stalePylons == null) {
                     stalePylons = new ArrayList<>();
                 }
@@ -199,30 +220,44 @@ public final class TeslaPylonManager {
             }
         }
 
-        if (validPylons.isEmpty()) {
+        int totalValid = validPylons.size();
+        if (totalValid == 0) {
             return;
         }
 
-        // 1. 双电塔共振“雅各布天梯”等离子电弧桥
-        if (config.pylonBridgeRange() > 0.0 && currentTick % config.pylonAmbientArcIntervalTicks() == 0) {
+        // 1. 双电塔共振“雅各布天梯”等离子电弧桥（仅当至少一端有玩家可见时渲染）
+        if (decorative && config.pylonBridgeRange() > 0.0
+                && currentTick % config.pylonBridgeIntervalTicks() == 0) {
             double bridgeSq = config.pylonBridgeRange() * config.pylonBridgeRange();
-            for (int i = 0; i < validPylons.size(); i++) {
+            ArcParams bridgeParams = ArcParams.bridge()
+                    .withBranchDensity(config.branchDensity())
+                    .withSubdivisionCap(config.subdivisionCap());
+            for (int i = 0; i < totalValid; i++) {
                 TeslaPylon a = validPylons.get(i);
                 World world = Bukkit.getWorld(a.worldId());
                 if (world == null) {
                     continue;
                 }
-                Location tipA = a.tipLocation(world);
-                for (int j = i + 1; j < validPylons.size(); j++) {
+                boolean aViewed = renderer.hasNearbyPlayer(world, a.x() + 0.5, a.y() + 0.5, a.z() + 0.5, viewDist);
+                Location tipA = null;
+                for (int j = i + 1; j < totalValid; j++) {
                     TeslaPylon b = validPylons.get(j);
                     if (!a.worldId().equals(b.worldId())) {
                         continue;
                     }
-                    Location tipB = b.tipLocation(world);
-                    if (tipA.distanceSquared(tipB) > bridgeSq) {
+                    double ddx = a.x() - b.x();
+                    double ddy = a.y() - b.y();
+                    double ddz = a.z() - b.z();
+                    if (ddx * ddx + ddy * ddy + ddz * ddz > bridgeSq) {
                         continue;
                     }
-                    ArcParams bridgeParams = ArcParams.bridge().withBranchDensity(config.branchDensity());
+                    if (!aViewed && !renderer.hasNearbyPlayer(world, b.x() + 0.5, b.y() + 0.5, b.z() + 0.5, viewDist)) {
+                        continue;
+                    }
+                    if (tipA == null) {
+                        tipA = a.tipLocation(world);
+                    }
+                    Location tipB = b.tipLocation(world);
                     ArcTree bridge = ArcGeometry.generateFractalArc(
                             TeslaDischargeEngine.toVec3f(tipA),
                             TeslaDischargeEngine.toVec3f(tipB),
@@ -230,55 +265,82 @@ public final class TeslaPylonManager {
                             random
                     );
                     renderer.spawnVolumetricArc(world, bridge, a.theme(), bridgeParams.baseThickness(), 4, true, false, phase + i * 0.17, 0.18f, 0.12f);
-                    if (currentTick % 9 == 0) {
+                    if (currentTick % 12 == 0) {
                         soundEngine.playPylonHum(tipA);
                     }
                 }
             }
         }
 
-        // 2. 单塔电晕冠辉、金属吸附放电与自动索敌
-        for (TeslaPylon pylon : validPylons) {
+        // 2. 单塔错峰轮询处理（受 maxPylonsTickedPerTick 硬上限约束）
+        int budget = Math.min(totalValid, config.maxPylonsTickedPerTick());
+        int startIdx = roundRobinCursor % totalValid;
+        roundRobinCursor = (startIdx + budget) % totalValid;
+
+        ArcParams ambientParams = ArcParams.snap()
+                .withBranchDensity(config.branchDensity() * 0.70)
+                .withSubdivisionCap(Math.min(config.subdivisionCap(), 3));
+        ArcParams attackParams = ArcParams.snap()
+                .withBranchDensity(config.branchDensity())
+                .withSubdivisionCap(config.subdivisionCap());
+
+        for (int n = 0; n < budget; n++) {
+            TeslaPylon pylon = validPylons.get((startIdx + n) % totalValid);
             World world = Bukkit.getWorld(pylon.worldId());
             if (world == null) {
                 continue;
             }
-            Block pylonBlock = world.getBlockAt(pylon.x(), pylon.y(), pylon.z());
+            double px = pylon.x() + 0.5;
+            double py = pylon.y() + 0.5;
+            double pz = pylon.z() + 0.5;
+            boolean hasViewer = renderer.hasNearbyPlayer(world, px, py, pz, viewDist);
+            boolean hasDefenseRangePlayer = hasViewer || renderer.hasNearbyPlayer(world, px, py, pz, defensePlayerRange);
+            if (!hasDefenseRangePlayer) {
+                continue;
+            }
+
+            PylonRuntime runtime = runtimes.computeIfAbsent(pylon.blockKey(), k -> new PylonRuntime(random.nextInt(16)));
+            long staggered = currentTick + runtime.staggerOffset;
             Location tip = pylon.tipLocation(world);
             Vector3f tipVec = TeslaDischargeEngine.toVec3f(tip);
             ArcTheme theme = pylon.theme();
 
-            // 尖端常驻电晕微光
-            if (currentTick % 2 == 0) {
-                TeslaArcRenderer.spawnParticle(world, Particle.ELECTRIC_SPARK, tip.getX(), tip.getY(), tip.getZ(), 2, 0.12, 0.12, 0.12, 0.05, null);
-                Particle.DustOptions crown = new Particle.DustOptions(theme.sampleMidColor(phase), 0.9f);
-                TeslaArcRenderer.spawnParticle(world, Particle.DUST, tip.getX(), tip.getY(), tip.getZ(), 2, 0.14, 0.14, 0.14, 0, crown);
+            // 尖端常驻电晕微光（每 4 tick）
+            if (hasViewer && decorative && staggered % 4 == 0) {
+                List<Player> receivers = renderer.collectReceivers(world, tip.getX(), tip.getY(), tip.getZ());
+                renderer.spawnParticle(world, receivers, Particle.ELECTRIC_SPARK, tip.getX(), tip.getY(), tip.getZ(), 1, 0.12, 0.12, 0.12, 0.05, null, false);
             }
 
-            // 环境放电
-            if (currentTick % config.pylonAmbientArcIntervalTicks() == 0) {
-                Location blockLoc = new Location(world, pylon.x(), pylon.y(), pylon.z());
-                Location metal = ConductiveBlockFinder.findNearestConductiveBlock(tip, Math.min(9.0, config.conductiveBlockSnapRadius() + 2.0), blockLoc);
+            // 环境放电（吸附目标缓存 100 tick = 5 秒）
+            if (hasViewer && decorative && staggered % config.pylonAmbientArcIntervalTicks() == 0) {
+                if (currentTick >= runtime.nextMetalScanTick) {
+                    runtime.nextMetalScanTick = currentTick + 100L;
+                    double scanRadius = Math.min(5.0, config.conductiveBlockSnapRadius() + 1.0);
+                    Location blockLoc = new Location(world, pylon.x(), pylon.y(), pylon.z());
+                    Location metal = ConductiveBlockFinder.findNearestConductiveBlock(tip, scanRadius, blockLoc);
+                    runtime.cachedMetalTarget = metal != null ? TeslaDischargeEngine.toVec3f(metal) : null;
+                }
                 Vector3f end;
-                if (metal != null && random.nextFloat() < 0.72f) {
-                    end = TeslaDischargeEngine.toVec3f(metal);
+                boolean hitMetal = false;
+                if (runtime.cachedMetalTarget != null && random.nextFloat() < 0.72f) {
+                    end = runtime.cachedMetalTarget;
+                    hitMetal = true;
                 } else {
-                    float len = 2.6f + random.nextFloat() * 3.8f;
+                    float len = 2.6f + random.nextFloat() * 3.4f;
                     end = new Vector3f(tipVec).fma(len, renderer.randomUnitVector());
                 }
-                ArcTree arc = ArcGeometry.generateFractalArc(tipVec, end, ArcParams.snap().withBranchDensity(config.branchDensity() * 0.75), random);
-                renderer.spawnVolumetricArc(world, arc, theme, 0.055f, 3, true, metal != null, phase + random.nextDouble() * 0.2);
+                ArcTree arc = ArcGeometry.generateFractalArc(tipVec, end, ambientParams, random);
+                renderer.spawnVolumetricArc(world, arc, theme, 0.055f, 3, config.displaySheathEnabled(), hitMetal, phase + random.nextDouble() * 0.2);
             }
 
             // 自动攻击敌对生物
-            if (config.pylonAttackHostiles() && currentTick % config.pylonAttackIntervalTicks() == 0) {
+            if (config.pylonAttackHostiles() && staggered % config.pylonAttackIntervalTicks() == 0) {
                 double range = config.pylonAttackRange();
                 int maxTargets = 1 + pylon.level() / 2;
                 Player owner = pylon.ownerId() != null ? Bukkit.getPlayer(pylon.ownerId()) : null;
                 double dmg = config.pylonAttackDamage() * (1.0 + (pylon.level() - 1) * config.damageLevelMultiplier());
 
-                List<LivingEntity> hostiles = world.getNearbyEntities(tip, range, range * 0.75, range).stream()
-                        .filter(Monster.class::isInstance)
+                List<LivingEntity> hostiles = world.getNearbyEntities(tip, range, range * 0.75, range, Monster.class::isInstance).stream()
                         .map(LivingEntity.class::cast)
                         .filter(e -> e.isValid() && !e.isDead())
                         .sorted(Comparator.comparingDouble(e -> e.getLocation().distanceSquared(tip)))
@@ -286,25 +348,22 @@ public final class TeslaPylonManager {
                         .toList();
 
                 if (!hostiles.isEmpty()) {
-                    pulseLightningRod(pylonBlock);
+                    pulseLightningRod(world.getBlockAt(pylon.x(), pylon.y(), pylon.z()));
                 }
 
                 for (int idx = 0; idx < hostiles.size(); idx++) {
                     LivingEntity target = hostiles.get(idx);
                     Vector3f targetPos = TeslaDischargeEngine.centerOf(target);
-                    ArcTree bolt = ArcGeometry.generateFractalArc(tipVec, targetPos, ArcParams.snap().withBranchDensity(config.branchDensity()), random);
-                    renderer.spawnVolumetricArc(world, bolt, theme, 0.075f, 5, true, true, phase + idx * 0.15);
+                    ArcTree bolt = ArcGeometry.generateFractalArc(tipVec, targetPos, attackParams, random);
+                    renderer.spawnVolumetricArc(world, bolt, theme, 0.075f, 4, true, true, phase + idx * 0.15);
                     dischargeEngine.applyArcDamage(target, owner, tip, dmg, -1);
-                    shockManager.applyShock(target, 30, theme);
+                    shockManager.applyShock(target, 24, theme);
                     soundEngine.playChainZap(target.getLocation(), idx);
                 }
             }
         }
     }
 
-    /**
-     * 若电塔载体是避雷针，放电时触发原版通电白光与 4 tick 红石脉冲。
-     */
     private void pulseLightningRod(Block block) {
         if (!config.pylonRedstonePulse()) {
             return;
@@ -335,6 +394,7 @@ public final class TeslaPylonManager {
     private void addInMemory(TeslaPylon pylon) {
         BlockKey bk = pylon.blockKey();
         pylons.put(bk, pylon);
+        runtimes.computeIfAbsent(bk, k -> new PylonRuntime(Math.abs(bk.hashCode()) & 15));
         byChunk.computeIfAbsent(pylon.chunkKey(), k -> new HashSet<>()).add(bk);
     }
 

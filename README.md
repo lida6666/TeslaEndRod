@@ -1,25 +1,41 @@
 # ⚡ TeslaEndRod (Paper 26.x)
 
-专为 **Paper 26.x（Java 25）** 打造的极致视觉特效插件：通过指令获取带有原版级自定义附魔 `teslaendrod:tesla_arc` 与完整属性系统的**特斯拉电弧避雷针（默认）**或**末地烛**，释放不妥协性能的多层 3D 体积特斯拉电弧，也可潜行部署为会彼此拉起“雅各布天梯”共振电弧桥、放电时触发原版避雷针白光与红石脉冲的**特斯拉电塔**。
+专为 **Paper 26.x（Java 25）** 打造的极致特斯拉电弧插件：通过指令获取带有原版级自定义附魔 `teslaendrod:tesla_arc` 与完整属性系统的**特斯拉电弧避雷针（默认）**或**末地烛**，释放多层 3D 体积特斯拉电弧，也可潜行部署为会彼此拉起“雅各布天梯”共振电弧桥、放电时触发原版避雷针白光与红石脉冲的**特斯拉电塔**。
+
+**v1.1.0 起默认启用 `eco` 轻量省电档位**，专为 **2 核 2G 内存 / 仅分配 1G 堆内存（`-Xmx1G`）** 的轻量服务器深度优化，同时保留 `balanced` 与 `ultra` 档位供高配服一键切换。
+
+## 🚀 2h2g / 1G 堆内存性能优化（v1.1.0）
+
+- **三级性能预设**：`/tesla quality <eco|balanced|ultra>` 实时切换并持久化保存至 `config.yml`
+  | 档位 | 适用配置 | Display 上限 | 粒子预算/tick | 余晖上限 | 视距裁剪 | 粒子步长 | 3D 外鞘 / 分叉实体 |
+  | --- | --- | --- | --- | --- | --- | --- | --- |
+  | **`eco`（默认）** | 2h2g / 1G 堆 | `80` | `550` | `16` | `48` 格 | `0.24` | 关闭（主干抽稀 2x） |
+  | `balanced` | 4h4g / 2G+ | `180` | `1200` | `28` | `64` 格 | `0.16` | 开启外鞘（抽稀 2x） |
+  | `ultra` | 高配 / 单机 | `600` | `4000` | `64` | `96` 格 | `0.09` | 全开（原始密度） |
+- **动态 MSPT / TPS 自动降级保护**：每 20 tick 采样一次服务端 MSPT 与 TPS；`>= 38ms` / `< 18.5 TPS` 进入**一级限流**（粒子预算减半、暂停新 Display），`>= 46ms` / `< 16.5 TPS` 进入**应急保护**（粒子压至 1/4、暂停所有装饰电晕与余晖）。
+- **零分配 & 低 GC 调优**：
+  - `ConductiveBlockFinder` 使用静态 `Material` 布尔查找表 + 区块已加载校验 + Paper 零分配 `World#getType(x,y,z)`（彻底消除 `CraftBlock` 堆垃圾与同步区块加载）。
+  - 固定主题 `DustOptions` / `DustTransition` 与 `BlockData` 全局缓存；`DisplayEntityManager` 与 `TeslaArcRenderer` 改用 O(1) swap-and-pop 回收。
+  - `overcharge_beam` 伤害判定由全图遍历替换为紧凑 `BoundingBox` 区域查询。
+  - 所有粒子与电塔均按 `viewDistance` 精确裁剪（无附近玩家时零发包、零实体生成）；电塔支持错峰轮询、每 tick 处理上限与 5 秒导电目标缓存。
+
+### 推荐 2h2g 服务器启动参数（`-Xmx1G`）
+
+```bash
+java -Xms1G -Xmx1G -XX:+UseG1GC -XX:+ParallelRefProcEnabled -XX:MaxGCPauseMillis=100 \
+  -XX:+UnlockExperimentalVMOptions -XX:+DisableExplicitGC -XX:+AlwaysPreTouch \
+  -XX:G1NewSizePercent=30 -XX:G1MaxNewSizePercent=40 -XX:G1HeapRegionSize=8M \
+  -XX:G1ReservePercent=20 -XX:InitiatingHeapOccupancyPercent=15 \
+  -jar paper.jar --nogui
+```
+
+> 建议配合 `server.properties`：`view-distance=6`、`simulation-distance=4`，以及在 `plugins/TeslaEndRod/config.yml` 中保持 `performance.profile: eco`。
 
 ## ✨ 核心特性
 
 - **原版级自定义附魔 & 双载体支持**：在 Paper `PluginBootstrap` 阶段通过 `RegistryEvents.ENCHANTMENT` 正式注册 `teslaendrod:tesla_arc`（附魔台最高 V，指令最高 Lv.10 / 10,000 kV），**默认载体为避雷针**，同时完整支持 **Paper 26.x 全部 8 种铜质氧化/涂蜡避雷针变体** 与 **末地烛（`end_rod`）**。
-- **7 层不妥协视觉特效管线**：
-  1. **3D 体积 `BlockDisplay` 光柱**：炽白高亮度核心（`WHITE_CONCRETE` + `glowColorOverride`）+ 半透明染色玻璃外鞘（`STAINED_GLASS`），支持 60FPS 缩细插值淡出。
-  2. **致密炽白核心粒子**：沿主干与两级利希滕贝格分叉以 `0.09` 格超密步长采样 `Particle.DUST`。
-  3. **电离冷却过渡电晕**：`Particle.DUST_COLOR_TRANSITION` 呈现中层电弧色向外层深色电晕的柔和过渡。
-  4. **拐点与落点溅射火花**：`Particle.ELECTRIC_SPARK` 沿闪电拐点及起止端点爆裂飞溅。
-  5. **游离等离子微光**：`Particle.END_ROD` 与落点 `SOUL_FIRE_FLAME` / `ENCHANTED_HIT` 冲击波环。
-  6. **Paper 26.x 原生流光拖尾**：`Particle.TRAIL` 在 20TPS 服务端 tick 之间提供丝滑客户端插值流光。
-  7. **主题染色高压爆闪**：`Particle.FLASH`（传入主题 RGB `Color`），配合 `SONIC_BOOM` 音爆环。
-- **物理细节**：
-  - **两级利希滕贝格分叉**（主干 → 1 级侧支 → 2 级毛细末梢）
-  - **雅各布天梯热浮力上拱**与跨 tick 平滑扭动余晖
-  - **真实导电方块吸附**：自动优先吸附附近的避雷针、末地烛、铜系、铁块、铁链、金块、水源等
-  - **圣艾尔摩之火**：受击生物体表持续窜动细小电弧，落点保留电离余烬
-  - **原版避雷针通电白光 & 红石脉冲**：放置为电塔的避雷针在激活或索敌放电时自动触发 4 tick 的 `powered=true` 白光闪烁与真实红石信号输出（可在 `config.yml` 中开关）
-  - **分层音效合成**：组合雷电、守卫者激光、信标低鸣、紫水晶与三叉戟音色
+- **7 层视觉特效管线**：3D 体积 `BlockDisplay`（`WHITE_CONCRETE` 发光核心 + 可选染色玻璃外鞘，带 60FPS 缩细插值淡出）、两级利希滕贝格分叉、雅各布天梯热浮力上拱、`DUST` / `DUST_COLOR_TRANSITION`、`ELECTRIC_SPARK`、`END_ROD`、Paper 26.x 原生 `Particle.TRAIL` 流光拖尾与主题色 `Particle.FLASH` 爆闪。
+- **物理与红石联动**：真实导电方块吸附（避雷针/末地烛/铜/铁/铁链/金/水）、圣艾尔摩之火窜动电弧、避雷针电塔放电触发 **4 tick 通电白光与红石脉冲**、分层音效合成。
 - **零泄漏安全保障**：所有临时 `BlockDisplay` 实体均设为 `persistent=false` 并带有专属 PDC 标记，关服或执行 `/tesla clear` 时自动彻底清理。
 
 ## 🎮 操作指南
@@ -36,28 +52,14 @@
 
 | ID | 名称 | 说明 |
 | --- | --- | --- |
-| `continuous` | 持续电弧 | 可开关的 20TPS 持续等离子束 + 双伴随细丝 + 自动连锁导电（ActionBar 常驻显示） |
-| `chain_storm` | 连锁风暴 | 三股编织主束齐射，随后逐 tick 向大范围目标级联扩散形成闪电蛛网 |
+| `continuous` | 持续电弧 | 可开关的持续等离子束 + 伴随细丝 + 自动连锁导电（ActionBar 常驻显示） |
+| `chain_storm` | 连锁风暴 | 多股编织主束齐射，随后逐 tick 向大范围目标级联扩散形成闪电蛛网 |
 | `tesla_nova` | 特斯拉新星 | 0.4s 双层旋转 3D 电磁环 + `ENCHANT` / `PORTAL` 向心内爆蓄力后，引爆 360° 球形特斯拉电牢 |
-| `overcharge_beam` | 超导过载 | 三螺旋超导主束 + 20~45 条径向撕裂分叉 + 垂直激波环 + 终点等离子喷泉 |
+| `overcharge_beam` | 超导过载 | 三螺旋超导主束 + 径向撕裂分叉 + 垂直激波环 + 终点等离子喷泉 |
 
 ## 🎨 6 套视觉主题
 
-- `classic_cyan`：**经典蓝白**（默认）
-- `tesla_violet`：**高压紫电**
-- `crimson_plasma`：**等离子红**
-- `emerald_ion`：**翡翠电磁**
-- `solar_gold`：**鎏金圣雷**
-- `prismatic`：**霓虹极光**（动态 HSV 彩虹渐变）
-
-## 🗼 特斯拉避雷针 / 线圈电塔
-
-潜行右键方块即可将特斯拉避雷针或末地烛部署为电塔（数据持久化保存在区块 PDC 中，重启不丢失）：
-- 支持全部 8 种铜质氧化/涂蜡避雷针及末地烛，任意朝向（地面/墙面/天花板）均可从物理尖端发射电弧
-- 避雷针载体激活或攻击怪物时触发 4 tick 通电白光与红石脉冲（`pylon.redstone-pulse-on-zap`）
-- 两座电塔距离在 `bridge-range`（默认 18 格）内时，自动拉起**雅各布天梯共振等离子电弧桥**
-- 周期性向附近避雷针/金属方块释放环境电晕放电
-- 自动索敌并发射高压雷击攻击周围敌对怪物
+`classic_cyan`（经典蓝白，默认）、`tesla_violet`（高压紫电）、`crimson_plasma`（等离子红）、`emerald_ion`（翡翠电磁）、`solar_gold`（鎏金圣雷）、`prismatic`（霓虹极光动态彩虹）。
 
 ## 📜 指令列表
 
@@ -68,40 +70,30 @@
 /tesla enchant [等级1-10]                            # 为主手避雷针（任意变体）或末地烛赋予特斯拉附魔
 /tesla mode <模式>                                   # 切换手持武器的放电模式
 /tesla theme <主题>                                  # 切换手持武器的视觉主题
-/tesla info                                          # 查看插件状态与手持武器属性
+/tesla quality <eco|balanced|ultra>                  # 一键切换服务端性能档位并保存到 config.yml
+/tesla info                                          # 查看 MSPT、TPS 自动保护、粒子与 Display 实时监控
 /tesla clear                                         # 清空所有活跃电弧与临时 3D Display 实体
 /tesla reload                                        # 热重载 config.yml
 ```
 
-可选 `[载体]` 参数（支持 Tab 补全）：
-`lightning_rod`（默认）、`exposed_lightning_rod`、`weathered_lightning_rod`、`oxidized_lightning_rod`、`waxed_lightning_rod`、`waxed_exposed_lightning_rod`、`waxed_weathered_lightning_rod`、`waxed_oxidized_lightning_rod`、`end_rod`。
+可选 `[载体]` 参数：`lightning_rod`（默认）、`exposed_lightning_rod`、`weathered_lightning_rod`、`oxidized_lightning_rod`、`waxed_lightning_rod`、`waxed_exposed_lightning_rod`、`waxed_weathered_lightning_rod`、`waxed_oxidized_lightning_rod`、`end_rod`。
 
-## 🔧 环境要求与安装
+## 🔧 环境要求与构建
 
 - **服务端**：Paper **26.1 / 26.2 / 26.3 / 26.4+**（基于 `api-version: '26.1'`）
 - **Java 版本**：**Java 25+**
-- 安装步骤：下载或构建 `TeslaEndRod-1.0.0.jar`，放入服务器 `plugins/` 目录并重启服务器即可。
-
-## 🛠️ 从源码构建
 
 ```bash
 ./gradlew clean test build
 ```
 
-构建产物位于 `build/libs/TeslaEndRod-1.0.0.jar`。
-
-验证跨版本编译兼容性：
-
-```bash
-./gradlew compileJava -PpaperApiVersion=26.3.build.278-stable --rerun-tasks
-./gradlew compileJava -PpaperApiVersion=26.4.1.build.91-beta --rerun-tasks
-```
+构建产物位于 `build/libs/TeslaEndRod-1.1.0.jar`。
 
 ## 权限节点
 
 - `teslaendrod.use`（默认 `true`）：使用避雷针/末地烛、切换模式与主题
 - `teslaendrod.place`（默认 `true`）：潜行部署特斯拉避雷针/线圈电塔
-- `teslaendrod.admin`（默认 `op`）：执行 `give`、`enchant`、`clear`、`reload`
+- `teslaendrod.admin`（默认 `op`）：执行 `give`、`enchant`、`quality`、`clear`、`reload`
 
 ## 📄 License
 

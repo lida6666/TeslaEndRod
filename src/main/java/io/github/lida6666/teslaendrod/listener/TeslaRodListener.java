@@ -124,10 +124,13 @@ public final class TeslaRodListener implements Listener {
             soundEngine.playSwitchChime(player, 1.75f);
             if (config.enableColoredFlashes()) {
                 Vector3f tip = dischargeEngine.computeHandTip(player, hand);
-                TeslaArcRenderer.spawnParticle(
-                        player.getWorld(), Particle.FLASH,
+                renderer.spawnParticle(
+                        player.getWorld(),
+                        renderer.collectReceivers(player.getWorld(), tip.x, tip.y, tip.z),
+                        Particle.FLASH,
                         tip.x, tip.y, tip.z, 1, 0, 0, 0, 0,
-                        nextTheme.sampleFlashColor(0.2)
+                        nextTheme.sampleFlashColor(0.2),
+                        true
                 );
             }
             player.sendActionBar(MM.deserialize(
@@ -241,10 +244,13 @@ public final class TeslaRodListener implements Listener {
             ));
             Vector3f tip = dischargeEngine.computeHandTip(player, hand);
             if (config.enableColoredFlashes()) {
-                TeslaArcRenderer.spawnParticle(
-                        player.getWorld(), Particle.FLASH,
+                renderer.spawnParticle(
+                        player.getWorld(),
+                        renderer.collectReceivers(player.getWorld(), tip.x, tip.y, tip.z),
+                        Particle.FLASH,
                         tip.x, tip.y, tip.z, 1, 0, 0, 0, 0,
-                        attrs.theme().sampleFlashColor(0.0)
+                        attrs.theme().sampleFlashColor(0.0),
+                        true
                 );
             }
         }

@@ -1,14 +1,25 @@
 package io.github.lida6666.teslaendrod.config;
 
+import io.github.lida6666.teslaendrod.model.PerformanceProfile;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
 
 /**
- * 强类型配置封装，支持热重载。
+ * 强类型配置封装，支持性能预设切换（eco / balanced / ultra）与热重载。
  */
 public final class PluginConfig {
 
     private final JavaPlugin plugin;
+
+    private PerformanceProfile profile;
+    private double viewDistance;
+    private int maxActiveDisplays;
+    private int maxParticlesPerTick;
+    private int maxActiveArcs;
+    private int maxPylonsTickedPerTick;
+    private boolean tpsGuardEnabled;
+    private double tpsGuardThrottleMspt;
+    private double tpsGuardEmergencyMspt;
 
     private double baseRange;
     private double rangePerLevel;
@@ -17,6 +28,13 @@ public final class PluginConfig {
     private double chainJumpRange;
     private double particleStep;
     private double branchDensity;
+    private int subdivisionCap;
+    private int displayStride;
+    private boolean displaySheathEnabled;
+    private boolean displayOnForks;
+    private int streamIntervalTicks;
+    private int novaAmbientBolts;
+    private int overchargeRadialBolts;
     private boolean enableBlockDisplayBeams;
     private boolean enableTrailStreamers;
     private boolean enableColoredFlashes;
@@ -41,6 +59,7 @@ public final class PluginConfig {
 
     private boolean pylonEnabled;
     private int pylonAmbientArcIntervalTicks;
+    private int pylonBridgeIntervalTicks;
     private double pylonBridgeRange;
     private double pylonAttackRange;
     private boolean pylonAttackHostiles;
@@ -61,19 +80,54 @@ public final class PluginConfig {
         plugin.reloadConfig();
         FileConfiguration c = plugin.getConfig();
 
+        PerformanceProfile parsed = PerformanceProfile.fromId(c.getString("performance.profile", "eco"));
+        profile = parsed != null ? parsed : PerformanceProfile.ECO;
+
+        double rawView = c.getDouble("performance.view-distance", -1.0);
+        viewDistance = rawView > 0.0 ? Math.clamp(rawView, 16.0, 160.0) : profile.viewDistance();
+
+        int rawDisplays = c.getInt("performance.max-active-displays", -1);
+        maxActiveDisplays = rawDisplays > 0 ? Math.clamp(rawDisplays, 10, 2000) : profile.maxActiveDisplays();
+
+        int rawParticles = c.getInt("performance.max-particles-per-tick", -1);
+        maxParticlesPerTick = rawParticles > 0 ? Math.clamp(rawParticles, 80, 12000) : profile.maxParticlesPerTick();
+
+        int rawArcs = c.getInt("performance.max-active-arcs", -1);
+        maxActiveArcs = rawArcs > 0 ? Math.clamp(rawArcs, 4, 256) : profile.maxActiveArcs();
+
+        maxPylonsTickedPerTick = Math.clamp(c.getInt("performance.max-pylons-ticked-per-tick", 12), 1, 128);
+        tpsGuardEnabled = c.getBoolean("performance.tps-guard.enabled", true);
+        tpsGuardThrottleMspt = Math.clamp(c.getDouble("performance.tps-guard.throttle-mspt", 38.0), 20.0, 100.0);
+        tpsGuardEmergencyMspt = Math.clamp(c.getDouble("performance.tps-guard.emergency-mspt", 46.0), tpsGuardThrottleMspt + 1.0, 200.0);
+
         baseRange = Math.max(4.0, c.getDouble("arc.base-range", 26.0));
         rangePerLevel = Math.max(0.0, c.getDouble("arc.range-per-level", 6.0));
         baseChainTargets = Math.max(1, c.getInt("arc.base-chain-targets", 3));
         chainTargetsPerLevel = Math.max(0, c.getInt("arc.chain-targets-per-level", 2));
         chainJumpRange = Math.max(2.0, c.getDouble("arc.chain-jump-range", 11.0));
-        particleStep = Math.clamp(c.getDouble("arc.particle-step", 0.09), 0.04, 0.75);
-        branchDensity = Math.clamp(c.getDouble("arc.branch-density", 1.0), 0.2, 3.0);
+
+        double rawStep = c.getDouble("arc.particle-step", -1.0);
+        particleStep = rawStep > 0.0 ? Math.clamp(rawStep, 0.04, 0.75) : profile.particleStep();
+
+        double rawDensity = c.getDouble("arc.branch-density", -1.0);
+        branchDensity = rawDensity > 0.0 ? Math.clamp(rawDensity, 0.2, 3.0) : profile.branchDensity();
+
+        double rawSnap = c.getDouble("arc.conductive-block-snap-radius", -1.0);
+        conductiveBlockSnapRadius = rawSnap >= 0.0 ? Math.min(8.0, rawSnap) : profile.conductiveSnapRadius();
+
+        subdivisionCap = profile.subdivisionCap();
+        displayStride = profile.displayStride();
+        displaySheathEnabled = profile.displaySheathEnabled();
+        displayOnForks = profile.displayOnForks();
+        streamIntervalTicks = profile.streamIntervalTicks();
+        novaAmbientBolts = profile.novaAmbientBolts();
+        overchargeRadialBolts = profile.overchargeRadialBolts();
+
         enableBlockDisplayBeams = c.getBoolean("arc.enable-block-display-beams", true);
         enableTrailStreamers = c.getBoolean("arc.enable-trail-streamers", true);
         enableColoredFlashes = c.getBoolean("arc.enable-colored-flashes", true);
         enableSonicBoomOnOvercharge = c.getBoolean("arc.enable-sonic-boom-on-overcharge", true);
         enableHandCorona = c.getBoolean("arc.enable-hand-corona", true);
-        conductiveBlockSnapRadius = Math.max(0.0, c.getDouble("arc.conductive-block-snap-radius", 7.0));
 
         damageEnabled = c.getBoolean("damage.enabled", true);
         damagePvp = c.getBoolean("damage.pvp", false);
@@ -91,17 +145,36 @@ public final class PluginConfig {
         cooldownOverchargeBeam = Math.max(0, c.getInt("cooldown-ticks.overcharge-beam", 55));
 
         pylonEnabled = c.getBoolean("pylon.enabled", true);
-        pylonAmbientArcIntervalTicks = Math.max(1, c.getInt("pylon.ambient-arc-interval-ticks", 3));
+        int rawAmbient = c.getInt("pylon.ambient-arc-interval-ticks", -1);
+        pylonAmbientArcIntervalTicks = rawAmbient > 0 ? Math.max(1, rawAmbient) : profile.pylonAmbientIntervalTicks();
+        pylonBridgeIntervalTicks = profile.pylonBridgeIntervalTicks();
         pylonBridgeRange = Math.max(0.0, c.getDouble("pylon.bridge-range", 18.0));
         pylonAttackRange = Math.max(2.0, c.getDouble("pylon.attack-range", 14.0));
         pylonAttackHostiles = c.getBoolean("pylon.attack-hostiles", true);
         pylonAttackDamage = Math.max(0.0, c.getDouble("pylon.attack-damage", 4.5));
-        pylonAttackIntervalTicks = Math.max(2, c.getInt("pylon.attack-interval-ticks", 10));
+        int rawAttackInterval = c.getInt("pylon.attack-interval-ticks", -1);
+        pylonAttackIntervalTicks = rawAttackInterval > 0 ? Math.max(2, rawAttackInterval) : profile.pylonAttackIntervalTicks();
         pylonRedstonePulse = c.getBoolean("pylon.redstone-pulse-on-zap", true);
 
         soundEnabled = c.getBoolean("sound.enabled", true);
         soundVolumeMultiplier = Math.clamp(c.getDouble("sound.volume-multiplier", 1.0), 0.0, 2.5);
     }
+
+    public void setProfileAndSave(PerformanceProfile newProfile) {
+        plugin.getConfig().set("performance.profile", newProfile.id());
+        plugin.saveConfig();
+        reload();
+    }
+
+    public PerformanceProfile profile() { return profile; }
+    public double viewDistance() { return viewDistance; }
+    public int maxActiveDisplays() { return maxActiveDisplays; }
+    public int maxParticlesPerTick() { return maxParticlesPerTick; }
+    public int maxActiveArcs() { return maxActiveArcs; }
+    public int maxPylonsTickedPerTick() { return maxPylonsTickedPerTick; }
+    public boolean tpsGuardEnabled() { return tpsGuardEnabled; }
+    public double tpsGuardThrottleMspt() { return tpsGuardThrottleMspt; }
+    public double tpsGuardEmergencyMspt() { return tpsGuardEmergencyMspt; }
 
     public double baseRange() { return baseRange; }
     public double rangePerLevel() { return rangePerLevel; }
@@ -110,6 +183,13 @@ public final class PluginConfig {
     public double chainJumpRange() { return chainJumpRange; }
     public double particleStep() { return particleStep; }
     public double branchDensity() { return branchDensity; }
+    public int subdivisionCap() { return subdivisionCap; }
+    public int displayStride() { return displayStride; }
+    public boolean displaySheathEnabled() { return displaySheathEnabled; }
+    public boolean displayOnForks() { return displayOnForks; }
+    public int streamIntervalTicks() { return streamIntervalTicks; }
+    public int novaAmbientBolts() { return novaAmbientBolts; }
+    public int overchargeRadialBolts() { return overchargeRadialBolts; }
     public boolean enableBlockDisplayBeams() { return enableBlockDisplayBeams; }
     public boolean enableTrailStreamers() { return enableTrailStreamers; }
     public boolean enableColoredFlashes() { return enableColoredFlashes; }
@@ -134,6 +214,7 @@ public final class PluginConfig {
 
     public boolean pylonEnabled() { return pylonEnabled; }
     public int pylonAmbientArcIntervalTicks() { return pylonAmbientArcIntervalTicks; }
+    public int pylonBridgeIntervalTicks() { return pylonBridgeIntervalTicks; }
     public double pylonBridgeRange() { return pylonBridgeRange; }
     public double pylonAttackRange() { return pylonAttackRange; }
     public boolean pylonAttackHostiles() { return pylonAttackHostiles; }

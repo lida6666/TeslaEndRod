@@ -100,6 +100,39 @@ class ArcGeometryTest {
         assertNull(ArcGeometry.computeBeamMatrix(p, new Vector3f(4f, 65f, -7f), 0f));
     }
 
+    @Test
+    void downsamplePathPreservesEndpointsAndRespectsStride() {
+        ArcTree tree = ArcGeometry.generateFractalArc(
+                new Vector3f(0f, 0f, 0f),
+                new Vector3f(10f, 0f, 0f),
+                new ArcParams(4, 0.2f, 0.5f, 0, 0f, 0f, 0.08f),
+                new Random(12L)
+        );
+        var path = tree.primaryPath();
+        assertEquals(17, path.size());
+
+        assertSame(path, ArcGeometry.downsamplePath(path, 1));
+
+        var stride2 = ArcGeometry.downsamplePath(path, 2);
+        assertEquals(9, stride2.size());
+        assertVectorClose(path.getFirst(), stride2.getFirst(), EPS);
+        assertVectorClose(path.getLast(), stride2.getLast(), EPS);
+
+        var stride3 = ArcGeometry.downsamplePath(path, 3);
+        assertEquals(7, stride3.size());
+        assertVectorClose(path.getFirst(), stride3.getFirst(), EPS);
+        assertVectorClose(path.getLast(), stride3.getLast(), EPS);
+    }
+
+    @Test
+    void withSubdivisionCapClampsOnlyWhenAboveCap() {
+        ArcParams params = ArcParams.overchargeCore();
+        assertEquals(6, params.subdivisions());
+        assertEquals(4, params.withSubdivisionCap(4).subdivisions());
+        assertSame(params, params.withSubdivisionCap(6));
+        assertSame(params, params.withSubdivisionCap(7));
+    }
+
     private static void assertBeamAlignment(Vector3f start, Vector3f end, float thickness) {
         Matrix4f mat = ArcGeometry.computeBeamMatrix(start, end, thickness);
         assertNotNull(mat);

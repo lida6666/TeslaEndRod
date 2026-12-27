@@ -1,5 +1,6 @@
 package io.github.lida6666.teslaendrod.combat;
 
+import io.github.lida6666.teslaendrod.config.PerformanceGuard;
 import io.github.lida6666.teslaendrod.model.ArcTheme;
 import io.github.lida6666.teslaendrod.visual.TeslaArcRenderer;
 import io.github.lida6666.teslaendrod.visual.TeslaSoundEngine;
@@ -9,6 +10,7 @@ import org.bukkit.Particle;
 import org.bukkit.World;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Player;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -18,9 +20,12 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * 管理触电生物身上的圣艾尔摩之火窜动电弧以及落点电离余烬效果。
+ * 管理触电生物身上的圣艾尔摩之火窜动电弧以及落点电离余烬效果（含硬上限、距离裁剪与节流）。
  */
 public final class ShockStatusManager {
+
+    private static final int MAX_SHOCKED_ENTITIES = 24;
+    private static final int MAX_SCORCH_POINTS = 24;
 
     private static final class ShockState {
         int remainingTicks;
@@ -44,28 +49,38 @@ public final class ShockStatusManager {
         }
     }
 
+    private final PerformanceGuard guard;
     private final TeslaArcRenderer renderer;
     private final TeslaSoundEngine soundEngine;
     private final Map<UUID, ShockState> shockedEntities = new HashMap<>();
     private final List<ScorchPoint> scorchPoints = new ArrayList<>();
 
-    public ShockStatusManager(TeslaArcRenderer renderer, TeslaSoundEngine soundEngine) {
+    public ShockStatusManager(PerformanceGuard guard, TeslaArcRenderer renderer, TeslaSoundEngine soundEngine) {
+        this.guard = guard;
         this.renderer = renderer;
         this.soundEngine = soundEngine;
     }
 
     public void applyShock(LivingEntity entity, int durationTicks, ArcTheme theme) {
-        ShockState existing = shockedEntities.get(entity.getUniqueId());
+        UUID id = entity.getUniqueId();
+        ShockState existing = shockedEntities.get(id);
         if (existing != null) {
             existing.remainingTicks = Math.max(existing.remainingTicks, durationTicks);
             existing.theme = theme;
-        } else {
-            shockedEntities.put(entity.getUniqueId(), new ShockState(durationTicks, theme));
+            return;
         }
+        if (shockedEntities.size() >= MAX_SHOCKED_ENTITIES) {
+            Iterator<UUID> it = shockedEntities.keySet().iterator();
+            if (it.hasNext()) {
+                it.next();
+                it.remove();
+            }
+        }
+        shockedEntities.put(id, new ShockState(durationTicks, theme));
     }
 
     public void addScorchPoint(Location location, int durationTicks, ArcTheme theme) {
-        if (scorchPoints.size() >= 64) {
+        if (scorchPoints.size() >= MAX_SCORCH_POINTS) {
             scorchPoints.removeFirst();
         }
         scorchPoints.add(new ScorchPoint(location, durationTicks, theme));
@@ -78,6 +93,7 @@ public final class ShockStatusManager {
 
     public void tick(long currentTick) {
         double phase = (currentTick % 40) / 40.0;
+        boolean decorative = guard.allowDecorativeEffects();
 
         Iterator<Map.Entry<UUID, ShockState>> entityIt = shockedEntities.entrySet().iterator();
         while (entityIt.hasNext()) {
@@ -89,40 +105,41 @@ public final class ShockStatusManager {
                 entityIt.remove();
                 continue;
             }
-            if (currentTick % 2 == 0) {
+            if (decorative && currentTick % 3 == 0) {
                 renderer.renderShockCrawl(living, state.theme, phase);
             }
-            if (currentTick % 6 == 0) {
+            if (decorative && currentTick % 9 == 0) {
                 soundEngine.playShockTick(living.getLocation());
             }
         }
 
-        Iterator<ScorchPoint> scorchIt = scorchPoints.iterator();
-        while (scorchIt.hasNext()) {
-            ScorchPoint sp = scorchIt.next();
+        for (int i = scorchPoints.size() - 1; i >= 0; i--) {
+            ScorchPoint sp = scorchPoints.get(i);
             sp.remainingTicks--;
             if (sp.remainingTicks <= 0) {
-                scorchIt.remove();
+                int last = scorchPoints.size() - 1;
+                if (i != last) {
+                    scorchPoints.set(i, scorchPoints.get(last));
+                }
+                scorchPoints.remove(last);
+                continue;
+            }
+            if (!decorative) {
                 continue;
             }
             World world = sp.location.getWorld();
             if (world == null) {
-                scorchIt.remove();
                 continue;
             }
-            if (currentTick % 3 == 0) {
-                TeslaArcRenderer.spawnParticle(
-                        world, Particle.ELECTRIC_SPARK,
-                        sp.location.getX(), sp.location.getY() + 0.08, sp.location.getZ(),
-                        2, 0.25, 0.12, 0.25, 0.08, null
-                );
-            }
-            if (currentTick % 5 == 0) {
-                TeslaArcRenderer.spawnParticle(
-                        world, Particle.END_ROD,
-                        sp.location.getX(), sp.location.getY() + 0.1, sp.location.getZ(),
-                        1, 0.18, 0.10, 0.18, 0.04, null
-                );
+            if (currentTick % 4 == 0) {
+                List<Player> receivers = renderer.collectReceivers(world, sp.location.getX(), sp.location.getY(), sp.location.getZ());
+                if (!receivers.isEmpty()) {
+                    renderer.spawnParticle(
+                            world, receivers, Particle.ELECTRIC_SPARK,
+                            sp.location.getX(), sp.location.getY() + 0.08, sp.location.getZ(),
+                            2, 0.25, 0.12, 0.25, 0.08, null, false
+                    );
+                }
             }
         }
     }

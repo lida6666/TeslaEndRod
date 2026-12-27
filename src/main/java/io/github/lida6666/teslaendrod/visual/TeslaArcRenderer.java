@@ -1,5 +1,6 @@
 package io.github.lida6666.teslaendrod.visual;
 
+import io.github.lida6666.teslaendrod.config.PerformanceGuard;
 import io.github.lida6666.teslaendrod.config.PluginConfig;
 import io.github.lida6666.teslaendrod.math.ArcGeometry;
 import io.github.lida6666.teslaendrod.math.ArcGeometry.ArcParams;
@@ -12,27 +13,30 @@ import org.bukkit.Particle;
 import org.bukkit.World;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.entity.LivingEntity;
+import org.bukkit.entity.Player;
 import org.bukkit.util.BoundingBox;
 import org.joml.Vector3f;
 
 import java.util.ArrayList;
-import java.util.Iterator;
+import java.util.Collections;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 
 /**
- * 多层特斯拉电弧渲染引擎：
- * <ol>
- *     <li>3D 体积 {@code BlockDisplay} 等离子核心 + 半透明外鞘（带缩细插值动画）</li>
- *     <li>致密高亮核心粒子（{@link Particle#DUST}）</li>
- *     <li>电离冷却过渡电晕（{@link Particle#DUST_COLOR_TRANSITION}）</li>
- *     <li>拐点与端点溅射火花（{@link Particle#ELECTRIC_SPARK}）</li>
- *     <li>游离等离子微光（{@link Particle#END_ROD}）</li>
- *     <li>Paper 26.x 原生高帧率流光拖尾（{@link Particle#TRAIL}）</li>
- *     <li>主题染色高压爆闪（{@link Particle#FLASH}）</li>
- * </ol>
+ * 多层特斯拉电弧渲染引擎（2h2g / -Xmx1G 性能调优版）：
+ * <ul>
+ *     <li>精确距离裁剪 {@code receivers}（零 Location 分配，无附近玩家时直接跳过一切粒子与 Display 生成）</li>
+ *     <li>全局每 tick 粒子预算 + {@link PerformanceGuard} 动态限流</li>
+ *     <li>固定主题 {@link Particle.DustOptions} / {@link Particle.DustTransition} 分桶缓存，大幅降低 GC 分配</li>
+ *     <li>3D {@code BlockDisplay} 按 {@code displayStride} 抽稀折线并按档位控制外鞘与分叉实体</li>
+ *     <li>活跃余晖数量硬上限 + O(1) swap-and-pop 淘汰</li>
+ * </ul>
  */
 public final class TeslaArcRenderer {
+
+    private static final float[] DUST_SIZE_BUCKETS = {0.42f, 0.65f, 0.92f, 1.28f};
 
     private static final class ActiveArc {
         final World world;
@@ -68,26 +72,106 @@ public final class TeslaArcRenderer {
     }
 
     private final PluginConfig config;
+    private final PerformanceGuard guard;
     private final DisplayEntityManager displayManager;
     private final List<ActiveArc> activeArcs = new ArrayList<>();
+    private final Map<ArcTheme, Particle.DustOptions[]> coreDustCache = new EnumMap<>(ArcTheme.class);
+    private final Map<ArcTheme, Particle.DustTransition[]> coronaDustCache = new EnumMap<>(ArcTheme.class);
     private final Random random = new Random();
 
-    public TeslaArcRenderer(PluginConfig config, DisplayEntityManager displayManager) {
+    private int particlesThisTick;
+    private int lastTickParticleCount;
+    private int currentTickBudget;
+
+    public TeslaArcRenderer(PluginConfig config, PerformanceGuard guard, DisplayEntityManager displayManager) {
         this.config = config;
+        this.guard = guard;
         this.displayManager = displayManager;
+        initDustCaches();
+    }
+
+    private void initDustCaches() {
+        for (ArcTheme theme : ArcTheme.values()) {
+            if (theme.isRainbow()) {
+                continue;
+            }
+            Particle.DustOptions[] core = new Particle.DustOptions[DUST_SIZE_BUCKETS.length];
+            Particle.DustTransition[] corona = new Particle.DustTransition[DUST_SIZE_BUCKETS.length];
+            for (int i = 0; i < DUST_SIZE_BUCKETS.length; i++) {
+                core[i] = new Particle.DustOptions(theme.coreColor(), DUST_SIZE_BUCKETS[i]);
+                corona[i] = new Particle.DustTransition(theme.midColor(), theme.outerColor(), DUST_SIZE_BUCKETS[i]);
+            }
+            coreDustCache.put(theme, core);
+            coronaDustCache.put(theme, corona);
+        }
+    }
+
+    public void beginTick() {
+        this.lastTickParticleCount = this.particlesThisTick;
+        this.particlesThisTick = 0;
+        this.currentTickBudget = guard.effectiveParticleBudget(config.maxParticlesPerTick());
     }
 
     public int activeArcCount() {
         return activeArcs.size();
     }
 
+    public int lastTickParticleCount() {
+        return lastTickParticleCount;
+    }
+
+    public int currentTickBudget() {
+        return currentTickBudget;
+    }
+
     public void clearAll() {
         activeArcs.clear();
+        particlesThisTick = 0;
     }
 
     /**
-     * 立即渲染一条完整的体积 + 六层粒子特斯拉电弧，并在后续 tick 中作为扭动余晖继续演化。
+     * 快速判定世界某坐标附近是否存在玩家（零 Location 分配）。
      */
+    public boolean hasNearbyPlayer(World world, double x, double y, double z, double maxDist) {
+        double maxDistSq = maxDist * maxDist;
+        List<Player> players = world.getPlayers();
+        for (int i = 0; i < players.size(); i++) {
+            Player p = players.get(i);
+            double dx = p.getX() - x;
+            double dy = p.getY() - y;
+            double dz = p.getZ() - z;
+            if (dx * dx + dy * dy + dz * dz <= maxDistSq) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 收集处于 {@link PluginConfig#viewDistance()} 内的接收玩家列表（零 Location 分配）。
+     */
+    public List<Player> collectReceivers(World world, double x, double y, double z) {
+        List<Player> players = world.getPlayers();
+        if (players.isEmpty()) {
+            return Collections.emptyList();
+        }
+        double viewDistSq = config.viewDistance() * config.viewDistance();
+        List<Player> receivers = null;
+        for (int i = 0; i < players.size(); i++) {
+            Player p = players.get(i);
+            double dx = p.getX() - x;
+            double dy = p.getY() - y;
+            double dz = p.getZ() - z;
+            if (dx * dx + dy * dy + dz * dz <= viewDistSq) {
+                if (receivers == null) {
+                    receivers = new ArrayList<>(Math.min(8, players.size()));
+                }
+                receivers.add(p);
+            }
+        }
+        return receivers != null ? receivers : Collections.emptyList();
+    }
+
     public void spawnVolumetricArc(
             World world,
             ArcTree tree,
@@ -117,101 +201,135 @@ public final class TeslaArcRenderer {
             return;
         }
 
-        // 1. 3D 体积 BlockDisplay 层
-        if (config.enableBlockDisplayBeams() && withBlockDisplays) {
-            BlockData coreData = theme.coreBlock().createBlockData();
+        Vector3f o = tree.origin();
+        Vector3f t = tree.target();
+        float midX = (o.x + t.x) * 0.5f;
+        float midY = (o.y + t.y) * 0.5f;
+        float midZ = (o.z + t.z) * 0.5f;
+        List<Player> receivers = collectReceivers(world, midX, midY, midZ);
+        if (receivers.isEmpty()) {
+            return;
+        }
+
+        // 1. 3D 体积 BlockDisplay 层（按档位抽稀主路径折线，避免低配服实体爆炸）
+        if (config.enableBlockDisplayBeams() && withBlockDisplays && guard.allowDisplaySpawn()) {
+            BlockData coreData = displayManager.getBlockData(theme.coreBlock());
             int coreTtl = Math.max(2, lifeTicks - 1);
             int sheathTtl = Math.max(2, lifeTicks);
             int forkTtl = Math.max(2, lifeTicks - 2);
 
-            for (Segment seg : tree.segments()) {
-                double p = phaseOffset + seg.progressT() * 0.75;
-                if (seg.generation() == 0) {
-                    Color glow = theme.sampleGlowColor(p);
-                    float thickness = baseThickness * seg.thicknessScale();
-                    displayManager.spawnBeamSegment(
-                            world, seg.start(), seg.end(),
-                            thickness, coreData, true, glow, coreTtl, true
-                    );
-                    BlockData sheathData = theme.sampleSheathBlock(p).createBlockData();
-                    displayManager.spawnBeamSegment(
-                            world, seg.start(), seg.end(),
-                            thickness * 2.45f, sheathData, false, null, sheathTtl, true
-                    );
-                } else if (seg.generation() == 1) {
-                    Color glow = theme.sampleGlowColor(p);
-                    displayManager.spawnBeamSegment(
-                            world, seg.start(), seg.end(),
-                            baseThickness * 0.52f, coreData, true, glow, forkTtl, true
-                    );
+            List<Vector3f> beamPoints = ArcGeometry.downsamplePath(tree.primaryPath(), config.displayStride());
+            int bn = beamPoints.size() - 1;
+            for (int i = 0; i < bn; i++) {
+                Vector3f a = beamPoints.get(i);
+                Vector3f b = beamPoints.get(i + 1);
+                double p = phaseOffset + ((i + 0.5) / Math.max(1, bn)) * 0.75;
+                Color glow = theme.sampleGlowColor(p);
+                displayManager.spawnBeamSegment(world, a, b, baseThickness, coreData, true, glow, coreTtl, true);
+                if (config.displaySheathEnabled()) {
+                    BlockData sheathData = displayManager.getBlockData(theme.sampleSheathBlock(p));
+                    displayManager.spawnBeamSegment(world, a, b, baseThickness * 2.45f, sheathData, false, null, sheathTtl, true);
+                }
+            }
+
+            if (config.displayOnForks()) {
+                for (Segment seg : tree.segments()) {
+                    if (seg.generation() == 1) {
+                        double p = phaseOffset + seg.progressT() * 0.75;
+                        displayManager.spawnBeamSegment(
+                                world, seg.start(), seg.end(),
+                                baseThickness * 0.52f, coreData, true, theme.sampleGlowColor(p), forkTtl, true
+                        );
+                    }
                 }
             }
         }
 
-        // 2. 首帧满强度六层粒子栈
-        renderParticleLayers(world, tree, theme, 1.0f, phaseOffset, true);
+        // 2. 首帧粒子栈
+        renderParticleLayers(world, receivers, tree, theme, 1.0f, phaseOffset, true);
 
-        // 3. 高压爆闪（Paper 26.x 的 Particle.FLASH 必须传入非 null 的 Color 数据）
+        // 3. 高压爆闪（优先级较高，允许使用 +64 余量保证打击感）
         if (config.enableColoredFlashes()) {
-            Color originFlash = theme.sampleFlashColor(phaseOffset);
-            Color targetFlash = theme.sampleFlashColor(phaseOffset + 0.35);
-            Vector3f o = tree.origin();
-            Vector3f t = tree.target();
-            spawnParticle(world, Particle.FLASH, o.x, o.y, o.z, 1, 0, 0, 0, 0, originFlash);
+            spawnParticle(world, receivers, Particle.FLASH, o.x, o.y, o.z, 1, 0, 0, 0, 0, theme.sampleFlashColor(phaseOffset), true);
             if (withImpactBurst) {
-                spawnParticle(world, Particle.FLASH, t.x, t.y, t.z, 1, 0, 0, 0, 0, targetFlash);
+                spawnParticle(world, receivers, Particle.FLASH, t.x, t.y, t.z, 1, 0, 0, 0, 0, theme.sampleFlashColor(phaseOffset + 0.35), true);
             }
         }
 
         // 4. 端点等离子冲击波环与迸裂火花
         if (withImpactBurst) {
-            renderImpactBurst(world, tree.target(), theme, 1.35f, 26, phaseOffset);
+            int burstPoints = config.displaySheathEnabled() ? 22 : 12;
+            renderImpactBurst(world, receivers, t, theme, 1.35f, burstPoints, phaseOffset);
         }
 
-        // 5. 注册多 tick 扭动上升余晖
-        if (lifeTicks > 1) {
+        // 5. 注册多 tick 扭动上升余晖（受 maxActiveArcs 硬上限控制）
+        if (lifeTicks > 1 && guard.allowDecorativeEffects()) {
+            int maxArcs = config.maxActiveArcs();
+            if (activeArcs.size() >= maxArcs) {
+                activeArcs.removeFirst();
+            }
             activeArcs.add(new ActiveArc(
                     world, tree, theme, lifeTicks - 1, phaseOffset + 0.08,
-                    morphAmplitude, thermalRiseY, config.enableTrailStreamers()
+                    morphAmplitude, thermalRiseY, config.enableTrailStreamers() && guard.state() == PerformanceGuard.ThrottleState.NORMAL
             ));
         }
     }
 
     /**
-     * 每 tick 演化并重绘活跃余晖电弧（雅各布天梯微颤 + 热上升 + 颜色冷却）。
+     * 每 tick 演化并重绘活跃余晖电弧（O(1) swap-and-pop）。
      */
     public void tick(long currentTick) {
+        if (activeArcs.isEmpty()) {
+            return;
+        }
         double timeShift = (currentTick % 40) / 40.0;
-        Iterator<ActiveArc> it = activeArcs.iterator();
-        while (it.hasNext()) {
-            ActiveArc arc = it.next();
-            if (arc.remainingTicks <= 0) {
-                it.remove();
+        for (int i = activeArcs.size() - 1; i >= 0; i--) {
+            ActiveArc arc = activeArcs.get(i);
+            if (arc.remainingTicks <= 0 || !guard.allowDecorativeEffects()) {
+                int last = activeArcs.size() - 1;
+                if (i != last) {
+                    activeArcs.set(i, activeArcs.get(last));
+                }
+                activeArcs.remove(last);
                 continue;
             }
-            arc.tree = ArcGeometry.perturbArc(arc.tree, arc.morphAmplitude, arc.thermalRiseY, random);
-            float intensity = (float) arc.remainingTicks / arc.totalLifeTicks;
-            renderParticleLayers(arc.world, arc.tree, arc.theme, intensity, arc.phaseOffset + timeShift, arc.trailEnabled);
+            Vector3f o = arc.tree.origin();
+            Vector3f t = arc.tree.target();
+            List<Player> receivers = collectReceivers(arc.world, (o.x + t.x) * 0.5, (o.y + t.y) * 0.5, (o.z + t.z) * 0.5);
+            if (!receivers.isEmpty()) {
+                arc.tree = ArcGeometry.perturbArc(arc.tree, arc.morphAmplitude, arc.thermalRiseY, random);
+                float intensity = (float) arc.remainingTicks / arc.totalLifeTicks;
+                renderParticleLayers(arc.world, receivers, arc.tree, arc.theme, intensity, arc.phaseOffset + timeShift, arc.trailEnabled);
+            }
             arc.remainingTicks--;
         }
     }
 
-    /**
-     * 渲染六层粒子堆栈。
-     */
     private void renderParticleLayers(
             World world,
+            List<Player> receivers,
             ArcTree tree,
             ArcTheme theme,
             float intensity,
             double phaseOffset,
             boolean includeTrails
     ) {
+        if (particlesThisTick >= currentTickBudget + 64) {
+            return;
+        }
         double baseStep = config.particleStep();
-        // 余晖衰减阶段适当拉大步长，保留极高视觉辨识度与流畅度
         double step = intensity >= 0.99f ? baseStep : baseStep * (1.0 + (1.0 - intensity) * 1.15);
+        if (guard.state() == PerformanceGuard.ThrottleState.THROTTLED) {
+            step *= 1.45;
+        } else if (guard.state() == PerformanceGuard.ThrottleState.EMERGENCY) {
+            step *= 2.2;
+        }
+        boolean wideSpacing = baseStep >= 0.18;
 
         for (Segment seg : tree.segments()) {
+            if (particlesThisTick >= currentTickBudget) {
+                break;
+            }
             Vector3f a = seg.start();
             Vector3f b = seg.end();
             float len = a.distance(b);
@@ -219,26 +337,26 @@ public final class TeslaArcRenderer {
                 continue;
             }
             int gen = seg.generation();
-            double localStep = gen == 0 ? step : (gen == 1 ? step * 1.35 : step * 1.85);
+            if (gen == 2 && guard.state() != PerformanceGuard.ThrottleState.NORMAL) {
+                continue;
+            }
+            double localStep = gen == 0 ? step : (gen == 1 ? step * 1.4 : step * 2.0);
             int samples = Math.max(1, (int) Math.ceil(len / localStep));
 
             double p = phaseOffset + seg.progressT() * 0.75;
-            Color mid = theme.sampleMidColor(p);
-            Color outer = theme.sampleOuterColor(p);
-
             float coreSize = switch (gen) {
-                case 0 -> 0.75f * (0.55f + 0.45f * intensity);
-                case 1 -> 0.50f * (0.55f + 0.45f * intensity);
-                default -> 0.35f * (0.55f + 0.45f * intensity);
+                case 0 -> (wideSpacing ? 0.92f : 0.75f) * (0.55f + 0.45f * intensity);
+                case 1 -> (wideSpacing ? 0.62f : 0.50f) * (0.55f + 0.45f * intensity);
+                default -> 0.40f * (0.55f + 0.45f * intensity);
             };
             float coronaSize = switch (gen) {
-                case 0 -> 1.25f * (0.5f + 0.5f * intensity);
-                case 1 -> 0.85f * (0.5f + 0.5f * intensity);
-                default -> 0.55f * (0.5f + 0.5f * intensity);
+                case 0 -> 1.28f * (0.5f + 0.5f * intensity);
+                case 1 -> 0.90f * (0.5f + 0.5f * intensity);
+                default -> 0.58f * (0.5f + 0.5f * intensity);
             };
 
-            Particle.DustOptions coreOpt = new Particle.DustOptions(theme.coreColor(), Math.clamp(coreSize, 0.1f, 4.0f));
-            Particle.DustTransition coronaOpt = new Particle.DustTransition(mid, outer, Math.clamp(coronaSize, 0.1f, 4.0f));
+            Particle.DustOptions coreOpt = getCoreDust(theme, coreSize);
+            Particle.DustTransition coronaOpt = getCoronaDust(theme, coronaSize, p);
 
             float dx = (b.x - a.x) / samples;
             float dy = (b.y - a.y) / samples;
@@ -248,76 +366,83 @@ public final class TeslaArcRenderer {
                 double x = a.x + dx * i;
                 double y = a.y + dy * i;
                 double z = a.z + dz * i;
-
-                // 第 1 层：致密炽白核心
-                spawnParticle(world, Particle.DUST, x, y, z, 1, 0, 0, 0, 0, coreOpt);
-
-                // 第 2 层：电离冷却外电晕
-                if (gen <= 1 || i % 2 == 0) {
-                    double j = gen == 0 ? 0.06 : 0.04;
-                    spawnParticle(world, Particle.DUST_COLOR_TRANSITION, x, y, z, 1, j, j, j, 0, coronaOpt);
+                if (!spawnParticle(world, receivers, Particle.DUST, x, y, z, 1, 0, 0, 0, 0, coreOpt, false)) {
+                    break;
+                }
+                if (gen == 0 || (gen == 1 && i % 2 == 0)) {
+                    double j = gen == 0 ? 0.05 : 0.03;
+                    spawnParticle(world, receivers, Particle.DUST_COLOR_TRANSITION, x, y, z, 1, j, j, j, 0, coronaOpt, false);
                 }
             }
 
-            // 第 3 & 4 层：拐点火花与游离等离子微光
-            if (intensity >= 0.45f) {
-                int sparkCount = gen == 0 ? (intensity >= 0.99f ? 3 : 1) : 1;
-                spawnParticle(world, Particle.ELECTRIC_SPARK, b.x, b.y, b.z, sparkCount, 0.08, 0.08, 0.08, 0.14, null);
-                if (gen == 0 && (intensity >= 0.99f || random.nextFloat() < 0.45f)) {
-                    spawnParticle(world, Particle.END_ROD, b.x, b.y, b.z, 1, 0.06, 0.06, 0.06, 0.03, null);
+            if (intensity >= 0.45f && particlesThisTick < currentTickBudget) {
+                int sparkCount = gen == 0 ? (intensity >= 0.99f ? 2 : 1) : 1;
+                spawnParticle(world, receivers, Particle.ELECTRIC_SPARK, b.x, b.y, b.z, sparkCount, 0.08, 0.08, 0.08, 0.14, null, false);
+                if (gen == 0 && intensity >= 0.99f && random.nextFloat() < 0.65f) {
+                    spawnParticle(world, receivers, Particle.END_ROD, b.x, b.y, b.z, 1, 0.06, 0.06, 0.06, 0.03, null, false);
                 }
             }
         }
 
-        // 端点额外高密度火花爆发
         if (intensity >= 0.99f) {
             Vector3f o = tree.origin();
             Vector3f t = tree.target();
-            spawnParticle(world, Particle.ELECTRIC_SPARK, o.x, o.y, o.z, 10, 0.12, 0.12, 0.12, 0.25, null);
-            spawnParticle(world, Particle.ELECTRIC_SPARK, t.x, t.y, t.z, 14, 0.16, 0.16, 0.16, 0.35, null);
+            spawnParticle(world, receivers, Particle.ELECTRIC_SPARK, o.x, o.y, o.z, 6, 0.12, 0.12, 0.12, 0.25, null, true);
+            spawnParticle(world, receivers, Particle.ELECTRIC_SPARK, t.x, t.y, t.z, 8, 0.16, 0.16, 0.16, 0.35, null, true);
         }
 
-        // 第 5 层：Paper 26.x 原生 Particle.TRAIL 高帧率流光拖尾
-        if (includeTrails && config.enableTrailStreamers() && tree.primaryPath().size() >= 4) {
+        // Paper 26.x 原生 Particle.TRAIL（间隔放宽至每 4 顶点，限流状态下自动跳过）
+        if (includeTrails && config.enableTrailStreamers()
+                && guard.state() == PerformanceGuard.ThrottleState.NORMAL
+                && tree.primaryPath().size() >= 5) {
             List<Vector3f> path = tree.primaryPath();
-            for (int i = 0; i < path.size() - 3; i += 2) {
+            for (int i = 0; i < path.size() - 4; i += 4) {
+                if (particlesThisTick >= currentTickBudget) {
+                    break;
+                }
                 Vector3f curr = path.get(i);
-                Vector3f next = path.get(Math.min(path.size() - 1, i + 3));
+                Vector3f next = path.get(Math.min(path.size() - 1, i + 4));
                 double p = phaseOffset + ((double) i / path.size()) * 0.75;
                 Location targetLoc = new Location(world, next.x, next.y, next.z);
                 Particle.Trail trail = new Particle.Trail(targetLoc, theme.sampleMidColor(p), 5);
-                spawnParticle(world, Particle.TRAIL, curr.x, curr.y, curr.z, 1, 0.03, 0.03, 0.03, 0, trail);
+                spawnParticle(world, receivers, Particle.TRAIL, curr.x, curr.y, curr.z, 1, 0.03, 0.03, 0.03, 0, trail, false);
             }
         }
     }
 
-    /**
-     * 渲染落点等离子冲击波环、灵魂蓝焰与迸射火花。
-     */
     public void renderImpactBurst(World world, Vector3f center, ArcTheme theme, float radius, int points, double phase) {
-        double angleStep = (Math.PI * 2.0) / Math.max(8, points);
-        for (int i = 0; i < points; i++) {
+        List<Player> receivers = collectReceivers(world, center.x, center.y, center.z);
+        if (!receivers.isEmpty()) {
+            renderImpactBurst(world, receivers, center, theme, radius, points, phase);
+        }
+    }
+
+    public void renderImpactBurst(World world, List<Player> receivers, Vector3f center, ArcTheme theme, float radius, int points, double phase) {
+        if (receivers.isEmpty()) {
+            return;
+        }
+        int safePoints = Math.max(8, guard.state() == PerformanceGuard.ThrottleState.NORMAL ? points : points / 2);
+        double angleStep = (Math.PI * 2.0) / safePoints;
+        for (int i = 0; i < safePoints; i++) {
             double angle = i * angleStep;
             double cos = Math.cos(angle);
             double sin = Math.sin(angle);
             double px = center.x + cos * radius;
             double pz = center.z + sin * radius;
-            double p = phase + (double) i / points;
-            Particle.DustTransition opt = new Particle.DustTransition(
-                    theme.sampleMidColor(p), theme.sampleOuterColor(p), 1.35f
-            );
-            spawnParticle(world, Particle.DUST_COLOR_TRANSITION, px, center.y + 0.08, pz, 1, 0.04, 0.08, 0.04, 0, opt);
-            // 沿径向高速喷射火花
-            spawnParticle(world, Particle.ELECTRIC_SPARK, center.x + cos * 0.25, center.y + 0.1, center.z + sin * 0.25, 0, cos, 0.18, sin, 0.45, null);
+            double p = phase + (double) i / safePoints;
+            Particle.DustTransition opt = getCoronaDust(theme, 1.28f, p);
+            if (!spawnParticle(world, receivers, Particle.DUST_COLOR_TRANSITION, px, center.y + 0.08, pz, 1, 0.04, 0.08, 0.04, 0, opt, false)) {
+                break;
+            }
+            if (i % 2 == 0) {
+                spawnParticle(world, receivers, Particle.ELECTRIC_SPARK, center.x + cos * 0.25, center.y + 0.1, center.z + sin * 0.25, 0, cos, 0.18, sin, 0.45, null, false);
+            }
         }
-        spawnParticle(world, Particle.SOUL_FIRE_FLAME, center.x, center.y + 0.1, center.z, 10, 0.28, 0.22, 0.28, 0.12, null);
-        spawnParticle(world, Particle.ENCHANTED_HIT, center.x, center.y + 0.1, center.z, 12, 0.35, 0.35, 0.35, 0.28, null);
-        spawnParticle(world, Particle.END_ROD, center.x, center.y + 0.15, center.z, 8, 0.25, 0.25, 0.25, 0.16, null);
+        spawnParticle(world, receivers, Particle.SOUL_FIRE_FLAME, center.x, center.y + 0.1, center.z, 6, 0.28, 0.22, 0.28, 0.12, null, false);
+        spawnParticle(world, receivers, Particle.ENCHANTED_HIT, center.x, center.y + 0.1, center.z, 8, 0.35, 0.35, 0.35, 0.28, null, false);
+        spawnParticle(world, receivers, Particle.END_ROD, center.x, center.y + 0.15, center.z, 5, 0.25, 0.25, 0.25, 0.16, null, false);
     }
 
-    /**
-     * 渲染垂直于主光束轴线的等离子激波环（用于超导过载主束）。
-     */
     public void renderSonicPulseRing(
             World world,
             Vector3f center,
@@ -327,11 +452,15 @@ public final class TeslaArcRenderer {
             double phase,
             boolean withSonicBoom
     ) {
+        List<Player> receivers = collectReceivers(world, center.x, center.y, center.z);
+        if (receivers.isEmpty()) {
+            return;
+        }
         Vector3f u = new Vector3f();
         Vector3f v = new Vector3f();
         ArcGeometry.buildOrthonormalBasis(axisUnit, u, v);
 
-        int count = 24;
+        int count = config.displaySheathEnabled() ? 20 : 12;
         for (int i = 0; i < count; i++) {
             double angle = (Math.PI * 2.0 * i) / count;
             float cos = (float) Math.cos(angle) * radius;
@@ -341,76 +470,76 @@ public final class TeslaArcRenderer {
             float pz = center.z + u.z * cos + v.z * sin;
 
             double p = phase + (double) i / count;
-            Particle.DustTransition opt = new Particle.DustTransition(
-                    theme.sampleMidColor(p), theme.sampleOuterColor(p), 1.4f
-            );
-            spawnParticle(world, Particle.DUST_COLOR_TRANSITION, px, py, pz, 1, 0.02, 0.02, 0.02, 0, opt);
-            if (i % 3 == 0) {
-                spawnParticle(world, Particle.ELECTRIC_SPARK, px, py, pz, 1, 0.05, 0.05, 0.05, 0.12, null);
+            Particle.DustTransition opt = getCoronaDust(theme, 1.28f, p);
+            if (!spawnParticle(world, receivers, Particle.DUST_COLOR_TRANSITION, px, py, pz, 1, 0.02, 0.02, 0.02, 0, opt, false)) {
+                break;
+            }
+            if (i % 4 == 0) {
+                spawnParticle(world, receivers, Particle.ELECTRIC_SPARK, px, py, pz, 1, 0.05, 0.05, 0.05, 0.12, null, false);
             }
         }
         if (withSonicBoom) {
-            spawnParticle(world, Particle.SONIC_BOOM, center.x, center.y, center.z, 1, 0, 0, 0, 0, null);
+            spawnParticle(world, receivers, Particle.SONIC_BOOM, center.x, center.y, center.z, 1, 0, 0, 0, 0, null, true);
         }
     }
 
-    /**
-     * 渲染手持末地烛杖尖跃动的电晕微弧与静电光环。
-     */
     public void renderHandCorona(World world, Vector3f tip, ArcTheme theme, int level, long tick) {
+        if (!guard.allowDecorativeEffects()) {
+            return;
+        }
+        List<Player> receivers = collectReceivers(world, tip.x, tip.y, tip.z);
+        if (receivers.isEmpty()) {
+            return;
+        }
         double phase = (tick % 40) / 40.0;
-        spawnParticle(world, Particle.ELECTRIC_SPARK, tip.x, tip.y, tip.z, 2, 0.10, 0.10, 0.10, 0.04, null);
-        Particle.DustTransition halo = new Particle.DustTransition(
-                theme.sampleMidColor(phase), theme.sampleOuterColor(phase), 0.72f
-        );
-        spawnParticle(world, Particle.DUST_COLOR_TRANSITION, tip.x, tip.y, tip.z, 2, 0.11, 0.11, 0.11, 0, halo);
+        spawnParticle(world, receivers, Particle.ELECTRIC_SPARK, tip.x, tip.y, tip.z, 2, 0.10, 0.10, 0.10, 0.04, null, false);
+        Particle.DustTransition halo = getCoronaDust(theme, 0.65f, phase);
+        spawnParticle(world, receivers, Particle.DUST_COLOR_TRANSITION, tip.x, tip.y, tip.z, 1, 0.11, 0.11, 0.11, 0, halo, false);
 
-        // 每 2 tick 从杖尖跃出微型电晕电弧
-        if (tick % 2 == 0) {
-            int arcs = level >= 5 ? 2 : 1;
-            ArcParams coronaParams = ArcParams.corona();
-            for (int i = 0; i < arcs; i++) {
-                float r = 0.45f + random.nextFloat() * 0.50f;
-                Vector3f dir = randomUnitVector();
-                Vector3f end = new Vector3f(tip).fma(r, dir);
-                ArcTree mini = ArcGeometry.generateFractalArc(tip, end, coronaParams, random);
-                renderParticleLayers(world, mini, theme, 0.75f, phase + i * 0.25, false);
-            }
+        if (level >= 3 && particlesThisTick < currentTickBudget) {
+            float r = 0.45f + random.nextFloat() * 0.45f;
+            Vector3f end = new Vector3f(tip).fma(r, randomUnitVector());
+            ArcTree mini = ArcGeometry.generateFractalArc(tip, end, new ArcParams(2, 0.95f, 0.10f, 0, 0f, 0f, 0.03f), random);
+            renderParticleLayers(world, receivers, mini, theme, 0.72f, phase, false);
         }
     }
 
-    /**
-     * 渲染特斯拉新星 0.4s 内爆蓄力：汇聚符文 + 逆传送门 + 双层反向旋转 3D 电磁约束环。
-     */
     public void renderNovaCharge(World world, Vector3f center, ArcTheme theme, double progress, long tick) {
+        List<Player> receivers = collectReceivers(world, center.x, center.y, center.z);
+        if (receivers.isEmpty()) {
+            return;
+        }
         double clamped = Math.clamp(progress, 0.0, 1.0);
         float radius = (float) (2.6 * (1.0 - clamped * 0.72));
         double phase = (tick % 30) / 30.0;
 
-        // 汇聚粒子
-        for (int i = 0; i < 10; i++) {
+        for (int i = 0; i < 6; i++) {
             Vector3f dir = randomUnitVector().mul(radius + 0.9f);
-            spawnParticle(world, Particle.ENCHANT, center.x, center.y, center.z, 0, dir.x, dir.y, dir.z, 0.85, null);
-            spawnParticle(world, Particle.PORTAL, center.x, center.y, center.z, 0, dir.x * 0.8, dir.y * 0.8, dir.z * 0.8, 0.85, null);
+            spawnParticle(world, receivers, Particle.ENCHANT, center.x, center.y, center.z, 0, dir.x, dir.y, dir.z, 0.85, null, false);
+            spawnParticle(world, receivers, Particle.PORTAL, center.x, center.y, center.z, 0, dir.x * 0.8, dir.y * 0.8, dir.z * 0.8, 0.85, null, false);
         }
-        spawnParticle(world, Particle.ELECTRIC_SPARK, center.x, center.y, center.z, 8, 0.25, 0.25, 0.25, 0.15, null);
+        spawnParticle(world, receivers, Particle.ELECTRIC_SPARK, center.x, center.y, center.z, 5, 0.25, 0.25, 0.25, 0.15, null, true);
 
-        // 双层反向旋转倾斜电磁环（3D BlockDisplay）
-        if (config.enableBlockDisplayBeams()) {
-            BlockData ringData = theme.sampleSheathBlock(phase).createBlockData();
+        if (config.enableBlockDisplayBeams() && guard.allowDisplaySpawn()) {
+            BlockData ringData = displayManager.getBlockData(theme.sampleSheathBlock(phase));
             Color glow = theme.sampleGlowColor(phase);
-            double rotA = tick * 0.45;
-            double rotB = -tick * 0.55;
-            spawnTiltRing(world, center, radius, 10, 0.55f, rotA, ringData, glow);
-            spawnTiltRing(world, center, radius * 0.78f, 10, -0.68f, rotB, ringData, glow);
+            int segs = config.displayStride() >= 2 ? 6 : 10;
+            spawnTiltRing(world, center, radius, segs, 0.55f, tick * 0.45, ringData, glow);
+            spawnTiltRing(world, center, radius * 0.78f, segs, -0.68f, -tick * 0.55, ringData, glow);
+        } else {
+            renderImpactBurst(world, receivers, center, theme, radius, 12, phase);
         }
     }
 
-    /**
-     * 渲染受击生物体表窜动的圣艾尔摩之火（St. Elmo's Fire）电弧。
-     */
     public void renderShockCrawl(LivingEntity entity, ArcTheme theme, double phase) {
+        if (!guard.allowDecorativeEffects()) {
+            return;
+        }
         World world = entity.getWorld();
+        List<Player> receivers = collectReceivers(world, entity.getX(), entity.getY() + 1.0, entity.getZ());
+        if (receivers.isEmpty()) {
+            return;
+        }
         BoundingBox box = entity.getBoundingBox();
         double minX = box.getMinX();
         double minY = box.getMinY();
@@ -430,8 +559,8 @@ public final class TeslaArcRenderer {
                 (float) (minZ + random.nextDouble() * sz)
         );
         ArcTree crawl = ArcGeometry.generateFractalArc(a, b, new ArcParams(2, 0.9f, 0.08f, 0, 0f, 0f, 0.03f), random);
-        renderParticleLayers(world, crawl, theme, 0.68f, phase, false);
-        spawnParticle(world, Particle.ELECTRIC_SPARK, b.x, b.y, b.z, 2, 0.12, 0.12, 0.12, 0.1, null);
+        renderParticleLayers(world, receivers, crawl, theme, 0.65f, phase, false);
+        spawnParticle(world, receivers, Particle.ELECTRIC_SPARK, b.x, b.y, b.z, 1, 0.12, 0.12, 0.12, 0.1, null, false);
     }
 
     private void spawnTiltRing(
@@ -459,10 +588,8 @@ public final class TeslaArcRenderer {
                 double a = (Math.PI * 2.0 * i) / segments;
                 float lx = (float) Math.cos(a) * radius;
                 float lz = (float) Math.sin(a) * radius;
-                // 绕 X 倾斜
                 float ty = -lz * sinTilt;
                 float tz = lz * cosTilt;
-                // 绕 Y 旋转
                 float rx = lx * cosYaw + tz * sinYaw;
                 float rz = -lx * sinYaw + tz * cosYaw;
                 pt = new Vector3f(center.x + rx, center.y + ty, center.z + rz);
@@ -484,8 +611,9 @@ public final class TeslaArcRenderer {
         return new Vector3f((float) (r * Math.cos(theta)), (float) z, (float) (r * Math.sin(theta)));
     }
 
-    public static <T> void spawnParticle(
+    public <T> boolean spawnParticle(
             World world,
+            List<Player> receivers,
             Particle particle,
             double x,
             double y,
@@ -495,8 +623,48 @@ public final class TeslaArcRenderer {
             double dy,
             double dz,
             double extra,
-            T data
+            T data,
+            boolean highPriority
     ) {
-        world.spawnParticle(particle, x, y, z, count, dx, dy, dz, extra, data, true);
+        if (receivers.isEmpty()) {
+            return false;
+        }
+        int cost = Math.max(1, count);
+        int limit = highPriority ? currentTickBudget + 64 : currentTickBudget;
+        if (particlesThisTick + cost > limit) {
+            return false;
+        }
+        particlesThisTick += cost;
+        world.spawnParticle(particle, receivers, null, x, y, z, count, dx, dy, dz, extra, data, true);
+        return true;
+    }
+
+    private Particle.DustOptions getCoreDust(ArcTheme theme, float size) {
+        Particle.DustOptions[] buckets = coreDustCache.get(theme);
+        if (buckets != null) {
+            return buckets[bucketIndex(size)];
+        }
+        return new Particle.DustOptions(theme.coreColor(), Math.clamp(size, 0.1f, 4.0f));
+    }
+
+    private Particle.DustTransition getCoronaDust(ArcTheme theme, float size, double phase) {
+        Particle.DustTransition[] buckets = coronaDustCache.get(theme);
+        if (buckets != null) {
+            return buckets[bucketIndex(size)];
+        }
+        return new Particle.DustTransition(theme.sampleMidColor(phase), theme.sampleOuterColor(phase), Math.clamp(size, 0.1f, 4.0f));
+    }
+
+    private static int bucketIndex(float size) {
+        if (size < 0.52f) {
+            return 0;
+        }
+        if (size < 0.78f) {
+            return 1;
+        }
+        if (size < 1.1f) {
+            return 2;
+        }
+        return 3;
     }
 }

@@ -3,6 +3,7 @@ package io.github.lida6666.teslaendrod;
 import io.github.lida6666.teslaendrod.combat.ShockStatusManager;
 import io.github.lida6666.teslaendrod.combat.TeslaDischargeEngine;
 import io.github.lida6666.teslaendrod.command.TeslaCommand;
+import io.github.lida6666.teslaendrod.config.PerformanceGuard;
 import io.github.lida6666.teslaendrod.config.PluginConfig;
 import io.github.lida6666.teslaendrod.item.TeslaRodFactory;
 import io.github.lida6666.teslaendrod.listener.TeslaPylonListener;
@@ -27,13 +28,14 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * TeslaEndRod 主插件类：协调 20-TPS 全局特效/战斗循环、指令注册与关服零残留清理。
+ * TeslaEndRod 主插件类：协调 20-TPS 全局特效/战斗循环、TPS 自动保护、指令注册与关服零残留清理。
  */
 public final class TeslaEndRodPlugin extends JavaPlugin {
 
     private static final MiniMessage MM = MiniMessage.miniMessage();
 
     private PluginConfig pluginConfig;
+    private PerformanceGuard performanceGuard;
     private TeslaRodFactory rodFactory;
     private DisplayEntityManager displayManager;
     private TeslaSoundEngine soundEngine;
@@ -48,23 +50,23 @@ public final class TeslaEndRodPlugin extends JavaPlugin {
     @Override
     public void onEnable() {
         this.pluginConfig = new PluginConfig(this);
+        this.performanceGuard = new PerformanceGuard(pluginConfig);
         this.rodFactory = new TeslaRodFactory(pluginConfig);
-        this.displayManager = new DisplayEntityManager();
+        this.displayManager = new DisplayEntityManager(pluginConfig, performanceGuard);
         this.soundEngine = new TeslaSoundEngine(pluginConfig);
-        this.arcRenderer = new TeslaArcRenderer(pluginConfig, displayManager);
-        this.shockStatusManager = new ShockStatusManager(arcRenderer, soundEngine);
+        this.arcRenderer = new TeslaArcRenderer(pluginConfig, performanceGuard, displayManager);
+        this.shockStatusManager = new ShockStatusManager(performanceGuard, arcRenderer, soundEngine);
         this.dischargeEngine = new TeslaDischargeEngine(this, pluginConfig, arcRenderer, soundEngine, shockStatusManager);
-        this.pylonManager = new TeslaPylonManager(this, pluginConfig, arcRenderer, soundEngine, dischargeEngine, shockStatusManager);
+        this.pylonManager = new TeslaPylonManager(this, pluginConfig, performanceGuard, arcRenderer, soundEngine, dischargeEngine, shockStatusManager);
         this.rodListener = new TeslaRodListener(pluginConfig, rodFactory, dischargeEngine, arcRenderer, soundEngine);
 
-        // 注册事件监听
         PluginManager pm = getServer().getPluginManager();
         pm.registerEvents(rodListener, this);
         pm.registerEvents(new TeslaPylonListener(rodFactory, pylonManager), this);
 
-        // 注册 Paper 26.x Brigadier 指令
         TeslaCommand command = new TeslaCommand(
                 pluginConfig,
+                performanceGuard,
                 rodFactory,
                 arcRenderer,
                 displayManager,
@@ -77,14 +79,13 @@ public final class TeslaEndRodPlugin extends JavaPlugin {
                 event -> command.register(event.registrar())
         );
 
-        // 启动时扫描已加载区块以恢复已有特斯拉电塔
         pylonManager.loadAllCurrentlyLoadedChunks();
 
-        // 启动 20-TPS 主循环
         this.mainLoopTask = Bukkit.getScheduler().runTaskTimer(this, this::tick, 1L, 1L);
 
         boolean enchantOk = rodFactory.getTeslaEnchantment() != null;
-        getLogger().info("TeslaEndRod 已启用！自定义附魔 teslaendrod:tesla_arc 状态: " + (enchantOk ? "已注册" : "PDC降级模式"));
+        getLogger().info("TeslaEndRod v" + getPluginMeta().getVersion() + " 已启用！性能档位: "
+                + pluginConfig.profile().id() + " | 自定义附魔状态: " + (enchantOk ? "已注册" : "PDC降级模式"));
     }
 
     @Override
@@ -99,6 +100,8 @@ public final class TeslaEndRodPlugin extends JavaPlugin {
 
     private void tick() {
         tickCounter++;
+        performanceGuard.tick(tickCounter);
+        arcRenderer.beginTick();
         rodListener.setCurrentTick(tickCounter);
         displayManager.setCurrentTick(tickCounter);
 
@@ -132,8 +135,8 @@ public final class TeslaEndRodPlugin extends JavaPlugin {
             }
         }
 
-        // 2. 手持杖尖常驻电晕火花
-        if (pluginConfig.enableHandCorona()) {
+        // 2. 手持杖尖常驻电晕火花（降频至每 4 tick 一次，应急保护下暂停）
+        if (pluginConfig.enableHandCorona() && tickCounter % 4 == 0 && performanceGuard.allowDecorativeEffects()) {
             for (Player player : Bukkit.getOnlinePlayers()) {
                 if (rodListener.streamingPlayers().containsKey(player.getUniqueId())) {
                     continue;
@@ -166,7 +169,7 @@ public final class TeslaEndRodPlugin extends JavaPlugin {
         // 4. 触电窜动电弧与地面电离余烬
         shockStatusManager.tick(tickCounter);
 
-        // 5. 特斯拉线圈电塔
+        // 5. 特斯拉避雷针 / 线圈电塔
         pylonManager.tick(tickCounter);
 
         // 6. 3D Display 缩细插值与到期回收

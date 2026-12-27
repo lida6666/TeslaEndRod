@@ -89,11 +89,43 @@ public final class ArcGeometry {
                     baseThickness
             );
         }
+
+        public ArcParams withSubdivisionCap(int maxSubdivisions) {
+            int cap = Math.clamp(maxSubdivisions, 1, 7);
+            if (subdivisions <= cap) {
+                return this;
+            }
+            return new ArcParams(
+                    cap,
+                    jitterStrength,
+                    upwardArch,
+                    primaryBranchCount,
+                    branchChance,
+                    subBranchChance,
+                    baseThickness
+            );
+        }
     }
 
     private static final float EPS = 1.0e-4f;
 
     private ArcGeometry() {
+    }
+
+    /**
+     * 对主路径按步长抽稀用于低开销 3D {@code BlockDisplay} 折线，严格保留起止端点。
+     */
+    public static List<Vector3f> downsamplePath(List<Vector3f> path, int stride) {
+        if (stride <= 1 || path.size() <= 2) {
+            return path;
+        }
+        int lastIdx = path.size() - 1;
+        List<Vector3f> result = new ArrayList<>((path.size() + stride - 1) / stride + 1);
+        for (int i = 0; i < lastIdx; i += stride) {
+            result.add(path.get(i));
+        }
+        result.add(path.get(lastIdx));
+        return result;
     }
 
     /**

@@ -1,6 +1,24 @@
 # TeslaEndRod 配置文件 / Configuration
-# 默认预设拉满视觉效果（不考虑性能限制），如需适配多人服可酌情调低粒子密度或关闭部分特效。
-# Default preset maximizes visual spectacle without performance compromises.
+# 默认采用 eco 档位，专为 2h2g / -Xmx1G 堆内存服务端优化；可通过 /tesla quality <eco|balanced|ultra> 实时切换。
+
+performance:
+  # 性能档位：eco（2h2g/1G推荐）、balanced（4h4g/2G+）、ultra（高配/单机）
+  profile: eco
+
+  # 以下参数填 -1 表示跟随 profile 预设；填写正数可手动覆盖
+  view-distance: -1
+  max-active-displays: -1
+  max-particles-per-tick: -1
+  max-active-arcs: -1
+
+  # 单个 tick 最多处理多少座电塔（轮询限流，防止大量电塔造成瞬时卡顿）
+  max-pylons-ticked-per-tick: 12
+
+  # 动态 TPS/MSPT 自动降级保护
+  tps-guard:
+    enabled: true
+    throttle-mspt: 38.0
+    emergency-mspt: 46.0
 
 arc:
   # 基础射程与每级附魔增加的射程（格） / Base range and range per enchantment level (blocks)
@@ -12,29 +30,17 @@ arc:
   chain-targets-per-level: 2
   chain-jump-range: 11.0
 
-  # 粒子采样步长（越小越密集连贯，最低 0.04） / Particle sampling step (lower = denser, min 0.04)
-  particle-step: 0.09
+  # 以下 3 项填 -1 表示跟随 performance.profile 预设
+  particle-step: -1
+  branch-density: -1
+  conductive-block-snap-radius: -1
 
-  # 利希滕贝格分叉与毛细支路密度倍率 / Lichtenberg fork & dendrite density multiplier
-  branch-density: 1.0
-
-  # 是否启用 3D 体积 BlockDisplay 等离子核心与半透明外鞘 / Enable 3D volumetric BlockDisplay beams
+  # 特效层开关 / Effect layer toggles
   enable-block-display-beams: true
-
-  # 是否启用 Paper 26.x 原生 Particle.TRAIL 高帧率流光拖尾 / Enable native Particle.TRAIL streamers
   enable-trail-streamers: true
-
-  # 是否启用主题配色的高压爆闪 Particle.FLASH / Enable RGB-colored high-voltage flashes
   enable-colored-flashes: true
-
-  # 超导过载模式是否附带 Sonic Boom 音爆环 / Enable sonic boom rings on Overcharge Beam
   enable-sonic-boom-on-overcharge: true
-
-  # 手持末地烛时是否在杖尖持续跃动电晕火花 / Enable ambient corona sparks while holding the rod
   enable-hand-corona: true
-
-  # 空气落点自动吸附附近导电方块（避雷针、铜、铁、铁链、水等）的半径 / Conductive block snap radius
-  conductive-block-snap-radius: 7.0
 
 damage:
   # 是否造成伤害 / Enable arc damage
@@ -61,17 +67,17 @@ cooldown-ticks:
   overcharge-beam: 55
 
 pylon:
-  # 是否启用放置后的特斯拉线圈电塔 / Enable placed Tesla Coil End Rod towers
+  # 是否启用放置后的特斯拉电塔 / Enable placed Tesla Coil towers
   enabled: true
-  # 电塔日常电晕电弧发射间隔（tick） / Ambient corona discharge interval (ticks)
-  ambient-arc-interval-ticks: 3
+  # 填 -1 表示跟随 performance.profile 预设
+  ambient-arc-interval-ticks: -1
   # 双电塔之间拉起“雅各布天梯”共振等离子电弧桥的最大距离 / Dual-coil resonant plasma bridge range
   bridge-range: 18.0
-  # 自动索敌敌对生物范围、开关、伤害与攻击间隔 / Hostile auto-defense settings
+  # 自动索敌敌对生物范围、开关、伤害与攻击间隔（-1 跟随预设） / Hostile auto-defense settings
   attack-range: 14.0
   attack-hostiles: true
   attack-damage: 4.5
-  attack-interval-ticks: 10
+  attack-interval-ticks: -1
   # 避雷针电塔放电/激活时是否触发原版通电白光与红石脉冲（4 tick） / Pulse LightningRod powered state on zap
   redstone-pulse-on-zap: true
 
